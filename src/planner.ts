@@ -1,0 +1,97 @@
+import {z} from 'zod';
+import {allergen,diet} from './catalogue.js';
+
+export const planSchema=z.object({
+  action:z.enum(['menu','search','propose','add','set','cart','preview','track','clarify']),
+  dish:z.string().trim().min(1).max(80).optional(),
+  restaurant_name:z.string().trim().min(1).max(100).optional(),
+  restaurant_id:z.string().regex(/^R\d{3}$/).optional(),dish_id:z.string().regex(/^D\d{4}$/).optional(),
+  quantity:z.number().int().min(0).max(10).optional(),
+  cuisine:z.string().trim().min(1).max(80).optional(),min_spice:z.number().int().min(0).max(5).optional(),
+  budget:z.number().min(0).max(100000).optional(),max_eta_minutes:z.number().int().min(1).max(240).optional(),
+  allergens:z.array(allergen).max(7).optional(),diet:diet.optional(),
+}).strict();
+export type Plan=z.infer<typeof planSchema>;
+export type Planner={mode:'fixture'|'gemini'; model:string; plan:(message:string,signal:AbortSignal)=>Promise<Plan>};
+
+// Narrow deterministic parser for exercising the same execution path without a provider.
+export function explicitRules(message:string):Partial<Plan>{
+  const m=message.toLowerCase();
+  const cap=m.match(/(?:under|within|budget(?: of)?|up to|below|max(?:imum)?)\s*₹?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))/);
+  const eta=m.match(/\b(\d+)\s*min/);
+  const avoided=allergen.options.filter(name=>{
+    const word=name==='tree_nut'?'tree[ _-]?nuts?':name+'s?';
+    return new RegExp('(?:no |without |avoid |allergic to |exclude )'+word+'\\b|\\b'+word+'[ -]free\\b').test(m);
+  });
+  return {...(cap?{budget:Number(cap[1])}:{}),...(eta?{max_eta_minutes:Number(eta[1])}:{}),
+    ...(avoided.length?{allergens:avoided}:{}),...(/\bjain\b/.test(m)?{diet:'jain' as const}:
+      /\b(?:veg|vegetarian)\b/.test(m)&&!/\bnon[ -]?veg/.test(m)?{diet:'veg' as const}:{}),
+    ...(/\bspicy\b/.test(m)?{min_spice:4}:{})};
+}
+// Keep browsing read-only and ask before choosing a meal from vague praise.
+export function resolveMealRequest(message:string,plan:Plan):Plan{
+  const text=message.trim().toLowerCase().replace(/[.!]+$/,'').trim();
+  if(/^(?:please )?(?:(?:order|get me|i want|suggest|recommend) )?(?:something|anything)(?: (?:nice|good|great|tasty|delicious|yummy))?(?: please)?$/.test(text)){
+    return {action:'clarify'};
+  }
+  const browse=/\b(show|list|find|search|browse|options|compare|choices|suggestions|what|which|see|prices?|menu|available)\b|\?|(?:do not|don't|never)\s+(?:add|order)/.test(text);
+  if(browse && plan.action==='propose') return {...plan,action:'search'};
+  const order=/^(?:please\s+)?(?:order|get me|bring me)\s+/.test(text);
+  const meal=/^(?:a |an )?(?:jain|vegetarian|veg|gluten[ -]free|dairy[ -]free)\s+(?:food|meal|breakfast|lunch|dinner)\b/.test(text);
+  const portion=/^(?:a|an|one)\s+(?:dessert|breakfast|lunch|dinner|meal|snack)\b/.test(text);
+  if(plan.action==='search' && !browse && (order||meal||portion) && !/\b(?:or|maybe|instead|if|not|without ordering)\b/.test(text)){
+    return {...plan,action:'propose'};
+  }
+  return plan;
+}
+
+export const fixture:Planner={mode:'fixture',model:'local-patterns',async plan(message){
+  const s=message.toLowerCase(),restaurant_id=s.match(/\br\d{3}\b/)?.[0].toUpperCase();
+  const dish_id=s.match(/\bd\d{4}\b/)?.[0].toUpperCase();
+  const query=s.match(/\b(prawn curry|egg fried rice|chicken biryani|paneer biryani|paneer biryanis|veg dum biryani)\b/)?.[1].replace(/biryanis$/,'biryani');
+  const cuisine=s.match(/\b(chinese|desserts?|north indian|south indian|street food|seafood|healthy|biryani)\b/)?.[1].replace(/^dessert$/,'desserts');
+  const restaurant_name=message.match(/\bfrom ([a-z ]+ \d+)\b/i)?.[1];
+  const quantity=/\b(two|2)\b/.test(s)?2:/\b(ten|10)\b/.test(s)?10:Number(s.match(/\b(?:add|order|make it|set to)\s+(\d+)\b/)?.[1]??1);
+  const filters={...explicitRules(message),dish:query,cuisine,restaurant_name};
+  if(restaurant_id) return {action:'menu',restaurant_id};
+  if(/\b(track|status)\b/.test(s)) return {action:'track'};
+  if(/\b(preview|checkout|check out|review)\b/.test(s)) return {action:'preview'};
+  if(/\b(remove|make it|set to)\b/.test(s)) return {action:'set',dish_id,quantity:s.includes('remove')?0:quantity};
+  if(dish_id&&/\b(add|order)\b/.test(s)) return {action:'add',dish_id,quantity};
+  if(/\bcart\b/.test(s)) return {action:'cart'};
+  if(!query&&!cuisine&&!restaurant_name&&!/\b(lunch|dinner|breakfast|food|spicy|jain|vegetarian|find|restaurants)\b/.test(s)) return {action:'clarify'};
+  return {...filters,action:/\b(show|list|find|search|browse)\b/.test(s)?'search':'propose',quantity};
+}};
+
+const instruction=[
+  'Parse one simulated food request as JSON. Never approve, place or cancel an order. Omit unspecified fields.',
+  'Use clarify for bare confirmations or vague praise with no food preference. Never invent a dish.',
+  'Use search to browse or compare options. Use propose for orders and meal requests, including a dish, cuisine, or food with dietary constraints. The server checks availability and budget.',
+  'Preserve quantity including group orders up to ten, and interpret for two as quantity 2. Do not confuse a price or time with quantity.',
+  'Use dish only for a specific dish name in singular form. Meal times, diets, spice and generic food words are filters, never dish names. Dessert is the Desserts cuisine.',
+  'Cuisines include Biryani, Chinese, South Indian, North Indian, Healthy, Street Food, Seafood and Desserts. Preserve exact restaurant_name. For a restaurant ID use menu.',
+  'Use cart to view, preview for checkout, track for status, set with quantity for a follow-up or removal (zero), and add only with an explicit dish ID.',
+  'Preserve dietary restrictions, excluded allergens, maximum ETA in minutes, budget in INR and spicy as min_spice 4.'
+].join(' ');
+export function gemini(apiKey:string,model:string,send:typeof fetch=fetch):Planner{
+  if(!apiKey.trim()||!/^gemini-[\w.-]+$/.test(model)) throw Error('Set GEMINI_API_KEY and GEMINI_MODEL');
+  const {$schema,...schema}=z.toJSONSchema(planSchema);
+  return {mode:'gemini',model,async plan(message,signal){
+    const response=await send('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
+      method:'POST',headers:{'content-type':'application/json','x-goog-api-key':apiKey},redirect:'error',
+      signal:AbortSignal.any([signal,AbortSignal.timeout(25000)]),
+      body:JSON.stringify({systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts:[{text:message}]}],
+        generationConfig:{responseMimeType:'application/json',responseJsonSchema:schema}})
+    });
+    if(!response.ok) throw Error('MODEL_HTTP_'+response.status);
+    const payload=await response.json();
+    const candidate=payload.candidates?.[0];
+    if(candidate?.finishReason!=='STOP') throw Error('MODEL_INCOMPLETE');
+    const answer=candidate.content.parts.filter((p:{thought?:boolean})=>!p.thought).map((p:{text:string})=>p.text).join('');
+    return planSchema.parse(JSON.parse(answer));
+  }};
+}
+export function configuredPlanner():Planner{
+  const {GEMINI_API_KEY:key,GEMINI_MODEL:model}=process.env;
+  return key||model?gemini(key??'',model??''):fixture;
+}

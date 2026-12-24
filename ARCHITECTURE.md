@@ -1,0 +1,25 @@
+# Twiggy Genie architecture
+
+Express serves a small static browser client, server-sent chat events and a stateless Streamable HTTP MCP endpoint. The TypeScript app uses Zod and a shared tool registry. Both chat and MCP invoke the same services in process. The browser is plain JavaScript and CSS. This checkpoint keeps the starter SQL migrations and Node test runner.
+
+## Accounts
+
+A browser account gets a generated 256-bit random sign-in key. Only its SHA-256 digest is retained. This is a private demo credential with no email verification, recovery or managed identity service. A separate random session cookie is HttpOnly, SameSite Strict and expires after eight hours. Browser POSTs require JSON and matching Origin. The app uses Secure cookies in production. The local demo has no trusted proxy configuration. Agent credentials are independently rotated and expire in two hours. Public grader tokens have their own account scope and quota. The legacy approval bearer exists only for internal fixtures.
+
+## Conversation
+
+The local parser and Gemini both emit one typed plan per turn. Gemini receives the submitted message and planning instructions. The app streams start, tool calls, validated results, a server-written summary and completion. It does not expose hidden model reasoning or stream model tokens. Invalid plans and upstream errors terminate the turn without automatic retries. Cart state supplies context for follow-ups. There is no long-term conversational history. Public grader bearer chat stays on the fixture to protect provider quota. Model requests require a browser-linked actor. Production chat uses database-backed request caps per account and across the deployment. See DEPLOYMENT.md for window sizes, limitations and outstanding hosted checks.
+
+The catalogue importer strips descriptions. Search only uses typed fields and checks open status, city, price, diet, listed allergens, requested spice and estimated time. Rules use saved profile restrictions, explicit limited English patterns and the parsed plan. Additional restrictions persist when applied to a cart. A new checkout restriction invalidates older receipts. Emptying a cart or completing checkout clears cart-specific restrictions. Search-only requests do not rewrite the saved profile. A model can still misunderstand new constraints. Users should save important exclusions at signup and verify the receipt. A supplied empty allergen list is distinct from missing metadata. Cross-contact is unknown.
+
+## Checkout
+
+A receipt quotes item lines, listed allergens, diet flags, maximum parallel preparation time plus city-centre travel, total and applicable limits. Travel uses straight-line distance at 18 km/h with a five-minute floor. Multiple portions are assumed to cook in parallel. Fees are zero. The only payable amount is the sum of line totals in paise.
+
+Previews expire after ten minutes. Quote fingerprints cover the profile and checked quote. A cart revision change invalidates previous previews even after a revert. The browser confirms through an owner-scoped session. A second distinct action is required above ₹2,000. The grader protocol has a separate two-request challenge for that threshold. The final SQL statement conditionally consumes a single cart version and inserts the order. Duplicate calls resolve by owner and unique preview ID. The catalogue is seeded at startup and assumed stable during placement. Concurrent live repricing would need transactional catalogue locking or version checks.
+
+Orders progress by database timestamps at 0, 10, 25, 60 and 120 seconds. Cancellation is only possible before dispatch at 60 seconds. The simulated timeline is independent of the delivery estimate. Owner scoping applies to reads and writes.
+
+## Verification limits
+
+Fixture tests, simulated transport checks and live provider evaluations are distinct. With no live key, the provider adapter is exercised with injected responses only. The separate SDK process exercises loopback HTTP. Public network access, proxy handling, full OAuth and hosted identity have not been verified.

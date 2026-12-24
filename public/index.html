@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Twiggy Genie · Food ordering demo</title>
+<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div class="bar"><a class="logo" href="/"><span class="mark" aria-hidden="true">✦</span>Twiggy <em>Genie</em></a>
+<nav><span id="city">Simulated orders</span><button id="track" hidden>Latest order</button><button id="account" hidden>Account</button></nav></div></header>
+<main>
+<section id="entry" hidden>
+<div class="poster">
+<div class="posterCopy"><h1>Good food.<br><em>Your rules.</em></h1>
+<p>Browse menus that fit your preferences and check the total before you order.</p>
+<div class="photo c8" aria-hidden="true"></div></div>
+</div>
+<div class="forms">
+<div class="tabs"><button id="joinTab" aria-pressed="true">Create account</button><button id="loginTab" aria-pressed="false">Sign in</button></div>
+<form id="join">
+<h2>Set your preferences</h2>
+<div class="split">
+<label>City<select name="city"><option>Hyderabad</option><option>Bengaluru</option><option>Chennai</option><option>Delhi</option><option>Mumbai</option><option>Pune</option></select></label>
+<label>Diet<select name="diet"><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">No restriction</option></select></label>
+<label>Budget (₹)<input type="number" name="budget" min="0.01" step=".01" max="100000" value="800" required></label>
+<label>Max ETA (min)<input type="number" name="eta" min="1" max="240" placeholder="Any"></label>
+</div>
+<fieldset><legend>Allergens to avoid</legend><div class="chips" id="allergens"></div></fieldset>
+<p class="note">Based on menu listings. Cross-contact is unknown.</p>
+<button class="primary">Create account &amp; browse</button>
+</form>
+<form id="login" hidden><h2>Welcome back</h2><label>Sign-in key<input name="key" type="password" required autocomplete="current-password" placeholder="Paste your saved key"></label><button class="primary">Sign in</button></form>
+</div>
+</section>
+<section id="shop" hidden>
+<section id="genie" class="hero">
+<div class="heroCopy">
+<div class="modes"><button id="findTab" aria-pressed="true">Search</button><button id="askTab" aria-pressed="false"><span aria-hidden="true">✦</span> Ask Genie</button><small id="mode" hidden></small></div>
+<h1>What are you <em>craving?</em></h1>
+<form id="search"><input type="search" aria-label="Search restaurants, dishes or cuisines" name="cuisine" placeholder="Search restaurants, dishes or cuisines" maxlength="80" autocomplete="off"><button aria-label="Search food" title="Search"></button></form>
+<form id="chat" hidden><input name="message" aria-label="Ask Genie" placeholder="Try “Find spicy food under ₹300”" required maxlength="500"><button aria-label="Send" title="Send">↑</button></form>
+</div><div class="heroArt" aria-hidden="true"><div class="photo c8"></div></div>
+</section>
+<div id="trace" role="status"></div>
+<div class="layout">
+<section class="browse">
+<div class="tools"><h2 id="browseTitle">Restaurants</h2>
+<span id="matches" role="status"></span>
+<select id="sort" aria-label="Sort restaurants"><option value="fast">Fastest first</option><option value="rated">Top rated</option><option value="low">Lowest shown price</option></select></div>
+<div id="viewTabs" hidden><button id="restTab" aria-pressed="true">Restaurants</button><button id="dishTab" aria-pressed="false">Dishes</button></div><div id="filters" aria-label="Cuisine filters"></div><div id="results"></div>
+</section>
+<aside id="sidebar"><div class="cartPanel"><div class="cartTitle"><h2>Your cart</h2><span id="count">0 items</span></div><div id="cart"></div></div>
+<section class="preferences"><h3>Your preferences</h3><div id="summary"></div></section></aside>
+<a class="jump" href="#sidebar" hidden id="jump">View cart</a>
+</div>
+</section>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle"><div class="top"><h2 id="dialogTitle"></h2><button aria-label="Close" id="close">×</button></div><div id="body"></div><p id="dialogError" role="alert" hidden></p></dialog>
+<div id="notice" role="alert" hidden></div>
+</body></html>
