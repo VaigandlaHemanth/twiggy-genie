@@ -55,9 +55,18 @@
 <h1>What are you <em>craving?</em></h1>
 <form id="search"><input type="search" aria-label="Search restaurants, dishes or cuisines" name="cuisine" placeholder="Search restaurants, dishes or cuisines" maxlength="80" autocomplete="off"><button aria-label="Search food" title="Search"></button></form>
 <form id="chat" hidden><input name="message" aria-label="Ask Genie" placeholder="Try “Find spicy food under ₹300”" required maxlength="500"><button aria-label="Send" title="Send">↑</button></form>
+<div id="chatOptions" hidden>
+  <div id="voice" hidden>
+    <select id="lang" aria-label="Speech language"><option value="en-IN">English (IN)</option><option value="hi-IN">हिन्दी</option></select>
+    <button id="mic">Speak</button><button id="audio" aria-pressed="false">Read replies</button><button id="replay" disabled>Replay</button>
+  </div>
+  <button id="forget">Clear chat</button>
+  <small id="voiceStatus" role="status"></small>
+</div>
 </div><div class="heroArt" aria-hidden="true"><div class="photo c8"></div></div>
 </section>
-<div id="trace" role="status"></div>
+<div id="trace" role="status"></div><div id="choices" hidden></div>
+<div class="extras"><button id="picks">✦ Picks for you</button><button id="groups" hidden>Group orders</button></div>
 <div class="layout">
 <section class="browse">
 <div class="tools"><h2 id="browseTitle">Restaurants</h2>
@@ -66,7 +75,7 @@
 <div id="viewTabs" hidden><button id="restTab" aria-pressed="true">Restaurants</button><button id="dishTab" aria-pressed="false">Dishes</button></div><div id="filters" aria-label="Cuisine filters"></div><div id="results"></div>
 </section>
 <aside id="sidebar"><div class="cartPanel"><div class="cartTitle"><h2>Your cart</h2><span id="count">0 items</span></div><div id="cart"></div></div>
-<section class="preferences"><h3>Your preferences</h3><div id="summary"></div></section></aside>
+<section class="preferences"><h3>Your preferences</h3><div id="summary"></div><button id="editProfile">Edit preferences</button></section></aside>
 <a class="jump" href="#sidebar" hidden id="jump">View cart</a>
 </div>
 </section>

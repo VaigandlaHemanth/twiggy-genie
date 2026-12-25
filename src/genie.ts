@@ -2,7 +2,8 @@ import type {Db} from './db.js';
 import type {Actor} from './auth.js';
 import {tighten,type Profile,type searchOutput} from './catalogue.js';
 import {commerceTools,menuTool} from './tools.js';
-import {tightenCart} from './commerce.js';
+import type {Context} from './conversation.js';
+import {applyLines,tightenCart} from './commerce.js';
 import {explicitRules,planSchema,resolveMealRequest,type Planner} from './planner.js';
 import type {z} from 'zod';
 
@@ -27,28 +28,90 @@ function failed(status:unknown){
     case 'DISH_NOT_ALLOWED':return 'This dish does not fit your profile or price limit. Choose another dish.';
     case 'EMPTY_CART':return 'Your cart is empty. Choose a dish first.';
     case 'ETA_EXCEEDED':return 'That would exceed your delivery time limit.';
+    case 'CART_CONFLICT':return 'The cart changed. Check the current items before trying again.';
+    case 'QUANTITY_LIMIT':return 'The limit is ten portions of each dish.';
     default:return 'I could not complete that action. Check the cart before trying again.';
   }
 }
 
-export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planner,signal:AbortSignal){
-  yield {type:'turn_start',mode:planner.mode};
-  if(/(?:^|[^\w-])(?:[\w-]{43}(?![\w-])|(?:AIza|AQ\.)[\w-]{30,})/.test(message)) return yield* finish('refusal','Keep sign-in keys and access tokens out of chat.');
-  const plan=resolveMealRequest(message,planSchema.parse(await planner.plan(message,signal)));
+export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,signal:AbortSignal){
+  const {message,state}=ctx;
+  yield {type:'turn_start',mode:planner.mode,local:!!ctx.local||!!ctx.problem};
+  if(ctx.sensitive) return yield* finish('refusal','Keep sign-in keys and access tokens out of chat.');
+  if(ctx.problem) return yield* finish('clarify',ctx.problem);
+  const plan=resolveMealRequest(message,planSchema.parse(ctx.local??await planner.plan(message,signal)));
   signal.throwIfAborted();
   const literal=explicitRules(message);
-  const [cart]=await db.query<{restrictions:Profile|null}>('SELECT restrictions FROM carts WHERE user_id=$1',[actor.id]);
-  const profile=tighten(tighten(tighten(actor.profile,cart?.restrictions),plan),literal);
+  if(literal.max_eta_minutes!==undefined&&(literal.max_eta_minutes<1||literal.max_eta_minutes>240)){
+    return yield* finish('clarify','What delivery limit between 1 and 240 minutes should I use?');
+  }
+  const profile=tighten(tighten(state.profile,plan),literal);
+  state.profile=profile;
   const constrained={...actor,profile};
+  const newLimit=literal.allergens?.length||literal.diet||literal.budget!==undefined||literal.max_eta_minutes;
+  if((plan.action==='search'||plan.action==='menu')&&newLimit&&state.version){
+    const safe=await tightenCart(db,actor,profile);
+    if(safe!=='ok'&&safe!=='EMPTY_CART') return yield* finish('refusal','Your cart needs review. Remove any incompatible dishes before checkout.');
+    const [updated]=await db.query<{version:number}>('SELECT version FROM carts WHERE user_id=$1',[actor.id]);
+    if(updated) state.version=updated.version;
+  }
   const count=message.match(/^\s*(?:please\s+)?(?:order|get me|bring me)\s+(\d+)\s+[a-z]/i);
   const forTwo=(plan.action==='search'||plan.action==='propose')&&
     /\bfor (?:two|2)(?: (?:people|persons?|of us))?[.! ]*$/i.test(message);
   const quantity=count?Number(count[1]):forTwo?2:plan.quantity??1;
   if(count && (quantity<1 || quantity>10)) return yield* finish('clarify','How many portions would you like, from 1 to 10?');
+  if(/\b(?:show|browse|compare|find|list|do not|don't|never)\b|\?/.test(message)&&['set','add'].includes(plan.action)){
+    return yield* finish('clarify','Which items would you like to browse? Your cart is unchanged.');
+  }
+  if(plan.items){
+    if(plan.action!=='propose'||!/^\s*(?:please )?(?:order|add|get me|bring me)\b/.test(message)||
+      plan.items.some(i=>!message.includes(i.dish.toLowerCase()))){
+      return yield* finish('clarify','Which dishes would you like to add together?');
+    }
+    const lines=[];
+    let restaurant=state.query?.restaurant_id;
+    if(plan.restaurant_name){
+      const matches=(yield* call(db,constrained,'search_restaurants',{restaurant_name:plan.restaurant_name,limit:20})) as z.infer<typeof searchOutput>;
+      if(matches.restaurants.length!==1){
+        state.restaurants=matches.restaurants.map(r=>r.id);state.selected=undefined;state.choices=[];
+        return yield* finish('clarify','Which location should I use? Open a menu and try the items together.');
+      }
+      restaurant=matches.restaurants[0].id;
+    }
+    let menu;
+    if(restaurant){
+      const args={restaurant_id:restaurant};
+      yield {type:'tool_start',tool:menuTool.name,args};
+      menu=await menuTool.invoke(db,constrained,args);
+      yield {type:'tool_result',tool:menuTool.name,result:menu};
+      if(!menu.restaurant?.is_open) return yield* finish('refusal','This restaurant is unavailable.');
+      state.choices=menu.dishes.map(d=>d.id);state.query={restaurant_id:restaurant};
+      state.restaurants=undefined;state.selected=undefined;
+    }
+    for(const item of plan.items){
+      const phrase=item.dish.toLowerCase();
+      const matches=menu?menu.dishes.filter(d=>d.name.toLowerCase().includes(phrase)&&d.spice_level>=(plan.min_spice??0)):
+        ((yield* call(db,constrained,'search_restaurants',{dish:item.dish,limit:20,min_spice:plan.min_spice})) as z.infer<typeof searchOutput>).restaurants.flatMap(r=>r.dishes);
+      if(!matches.length) return yield* finish('refusal','One of the dishes is unavailable under your preferences. Your cart is unchanged.');
+      const exact=matches.filter(d=>d.name.toLowerCase()===item.dish.toLowerCase());
+      const options=exact.length?exact:matches;
+      if(options.length!==1) return yield* finish('clarify','Which matching dish did you mean? Choose one restaurant and try again.');
+      lines.push({dish_id:options[0].id,quantity:item.quantity});
+    }
+    signal.throwIfAborted();
+    yield {type:'tool_start',tool:'add_items',args:{lines}};
+    const result=await applyLines(db,constrained,lines,state.version);
+    yield {type:'tool_result',tool:'add_items',result};
+    if(result.status!=='ok'||result.cart_version===undefined) return yield* finish('refusal',failed(result.status));
+    state.version=result.cart_version;state.selected=undefined;state.choices=[];state.restaurants=undefined;
+    const preview=yield* call(db,actor,'preview_order',{});
+    if(preview.status!=='ok') return yield* finish('refusal',failed(preview.status));
+    return yield* finish('proposal','Review all items and the total before confirming.');
+  }
   // An ambiguous group order can still be ruled out if no portion fits the per-person cap.
   // Never pick a substitute or change the cart on a clarification.
   const unclear=plan.action==='clarify'||(plan.action==='menu'&&!plan.restaurant_id)||
-    (plan.action==='add'&&(!plan.dish_id||!message.toUpperCase().includes(plan.dish_id)));
+    (plan.action==='add'&&!ctx.reference&&(!plan.dish_id||!message.toUpperCase().includes(plan.dish_id)));
   if(count && quantity>1 && unclear){
     const fits=yield* call(db,constrained,'search_restaurants',{
       max_price_paise:Math.floor(Math.round(profile.budget*100)/quantity),limit:1
@@ -58,12 +121,13 @@ export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planne
   }
   if(plan.action==='menu'&&(plan.restaurant_name||plan.restaurant_id)){
     let id=plan.restaurant_id;
-    if(!id||!message.toUpperCase().includes(id)){
+    if(!id||(!ctx.local&&!message.toUpperCase().includes(id))){
       if(!plan.restaurant_name) return yield* finish('clarify','Which restaurant menu would you like to see?');
       const matches=(yield* call(db,constrained,'search_restaurants',{
         restaurant_name:plan.restaurant_name,limit:20
       })) as z.infer<typeof searchOutput>;
       if(!matches.restaurants.length) return yield* finish('refusal','I couldn’t find an open restaurant by that name with matching dishes in your city.');
+      state.restaurants=matches.restaurants.map(r=>r.id);state.choices=[];state.selected=undefined;
       if(matches.restaurants.length>1) return yield* finish('clarify','Which location would you like? Choose a menu below by cuisine, rating or delivery time.');
       id=matches.restaurants[0].id;
     }
@@ -71,6 +135,8 @@ export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planne
     yield {type:'tool_start',tool:menuTool.name,args};
     const result=await menuTool.invoke(db,constrained,args);
     yield {type:'tool_result',tool:menuTool.name,result};
+    state.choices=result.dishes.map(d=>d.id);state.query={restaurant_id:id};
+    state.restaurants=undefined;state.selected=undefined;
     return yield* finish('results',result.restaurant?.is_open?result.dishes.length+' matching dishes.':'No available menu in your city for that restaurant.');
   }
   if(plan.action==='track'){
@@ -93,6 +159,9 @@ export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planne
       max_price_paise:Math.floor(Math.round(profile.budget*100)/quantity),
       max_eta_minutes:profile.max_eta_minutes,min_spice:Math.max(plan.min_spice??0,literal.min_spice??0),limit:10};
     const result=(yield* call(db,constrained,'search_restaurants',args)) as z.infer<typeof searchOutput>;
+    state.choices=result.restaurants.flatMap(r=>r.dishes.map(d=>d.id));
+    state.restaurants=undefined;state.selected=undefined;
+    state.query={dish:plan.dish,cuisine:plan.cuisine,restaurant_name:plan.restaurant_name,min_spice:args.min_spice};
     const match=result.restaurants[0]?.dishes[0];
     if(!match){
       const alternate=(yield* call(db,constrained,'search_restaurants',{max_price_paise:args.max_price_paise,limit:1})) as z.infer<typeof searchOutput>;
@@ -113,16 +182,22 @@ export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planne
     const status=await tightenCart(db,actor,profile);
     if(status!=='ok') return yield* finish('refusal',status==='EMPTY_CART'?failed(status):'Your cart needs review. Check the new limits and remove any incompatible dishes.');
   }else{
-    if(!dishId || (plan.action==='add'&&!message.toUpperCase().includes(dishId)) ||
-      (plan.action==='set'&&plan.dish_id&&!message.toUpperCase().includes(plan.dish_id)) ||
+    if(!dishId || (!ctx.reference&&plan.action==='add'&&!message.toUpperCase().includes(dishId)) ||
+      (!ctx.reference&&plan.action==='set'&&plan.dish_id&&!message.toUpperCase().includes(plan.dish_id)) ||
       (plan.action!=='set'&&quantity===0)) return yield* finish('clarify','Which dish would you like? Tell me its name or choose it from the menu.');
     signal.throwIfAborted();
-    const edited=yield* call(db,constrained,plan.action==='set'?'set_cart_item':'add_to_cart',{dish_id:dishId,quantity});
-    if(edited.status!=='ok') return yield* finish('refusal',failed(edited.status));
+    const tool=plan.action==='set'?'set_cart_item':'add_to_cart';
+    const args={dish_id:dishId,quantity};
+    yield {type:'tool_start',tool,args};
+    const edited=await applyLines(db,constrained,[args],state.version,plan.action==='set');
+    yield {type:'tool_result',tool,result:edited};
+    if(edited.status!=='ok'||edited.cart_version===undefined) return yield* finish('refusal',failed(edited.status));
+    state.version=edited.cart_version;state.selected=quantity?dishId:undefined;state.quantity=quantity;
     if(quantity===0) return yield* finish('cart','Removed the dish.');
   }
   signal.throwIfAborted();
   const result=yield* call(db,actor,'preview_order',{});
   if(result.status!=='ok') return yield* finish('refusal',failed(result.status));
+  state.version=Number(result.cart_version);
   return yield* finish('proposal','Review the receipt to confirm your simulated order.');
 }

@@ -9,6 +9,14 @@ import {commerceTools,menuTool} from './tools.js';
 import {requestOrigin} from './hosting.js';
 import {credentials,hashPassword,matchesPassword} from './passwords.js';
 
+import {orderHistory} from './orders.js';
+import {groupRoutes} from './groups.js';
+import {suggestions} from './suggestions.js';
+
+export type Features={groups:boolean;voice:boolean;weather:boolean};
+export const featureFlags=():Features=>({
+  groups:process.env.TWIGGY_GROUPS==='1',voice:process.env.TWIGGY_VOICE==='1',weather:process.env.TWIGGY_WEATHER==='1'
+});
 const secret=()=>randomBytes(32).toString('base64url');
 const keySchema=z.object({key:z.string().regex(/^[a-zA-Z0-9_-]{43}$/)}).strict();
 const signupSchema=credentials.extend({
@@ -18,12 +26,13 @@ const signupSchema=credentials.extend({
 const lifetime=8*60*60*1000;
 const cookieName='twiggy_session';
 const readCookie=(req:Request)=>req.headers.cookie?.match(/(?:^|;\s*)twiggy_session=([\w-]{43})(?:;|$)/)?.[1];
+export function sessionKey(req:Request){return digest(req.get('authorization')??readCookie(req)!);}
 const options={httpOnly:true,sameSite:'strict' as const,path:'/',secure:process.env.NODE_ENV==='production'};
 
 export async function browserActor(db:Db,req:Request):Promise<Actor|null>{
   const token=readCookie(req);
   if(!token || req.get('authorization')) return null;
-  const [row]=await db.query<Actor>(`SELECT u.id,u.profile,u.scope FROM browser_sessions s
+  const [row]=await db.query<Actor>(`SELECT u.id,u.profile,u.scope,u.profile_version FROM browser_sessions s
     JOIN eval_users u ON u.id=s.user_id WHERE s.digest=$1 AND s.expires_at>now()
     AND u.scope='interactive' AND u.expires_at>now()`,[digest(token)]);
   return row?{...row,profile:browserProfile.parse(row.profile)}:null;
@@ -52,7 +61,7 @@ async function loginAccount(db:Db,body:unknown){
   if(await matchesPassword(input.data.password,user?.password_hash)) return user;
 }
 
-export function browserRoutes(db:Db){
+export function browserRoutes(db:Db,features=featureFlags()){
   const router=express.Router();
   router.use((req,res,next)=>{
     if(req.method!=='GET' && (req.get('origin')!==requestOrigin(req) || !req.is('application/json'))){
@@ -101,7 +110,7 @@ export function browserRoutes(db:Db){
   });
   router.post('/logout',async(req,res)=>{
     const token=readCookie(req);
-    if(token) await db.query('DELETE FROM browser_sessions WHERE digest=$1',[digest(token)]);
+    if(token) await db.query('WITH ended AS (DELETE FROM browser_sessions WHERE digest=$1 RETURNING digest) DELETE FROM chat_memory WHERE session_key IN (SELECT digest FROM ended)',[digest(token)]);
     res.clearCookie(cookieName,options).json({status:'ok'});
   });
   router.use(async(req,res,next)=>{
@@ -117,6 +126,37 @@ export function browserRoutes(db:Db){
         (SELECT id FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1) AS last_order_id
       FROM accounts WHERE user_id=$1`,[actor.id]);
     res.json({profile:actor.profile,address:account?.address??undefined,last_order_id:account?.last_order_id??undefined});
+  });
+  router.get('/features',(_req,res)=>{res.json(features);});
+  if(features.groups) router.use('/groups',groupRoutes(db));
+  router.get('/suggestions',async(_req,res)=>{
+    res.json(await suggestions(db,res.locals.actor,features.weather));
+  });
+  router.post('/forget',async(req,res)=>{
+    await db.query('DELETE FROM chat_memory WHERE session_key=$1 AND user_id=$2',[sessionKey(req),res.locals.actor.id]);
+    res.json({status:'ok'});
+  });
+  router.patch('/profile',async(req,res)=>{
+    const p=signupSchema.pick({profile:true,address:true}).strict().safeParse(req.body);
+    if(!p.success){res.status(400).json({error:'INVALID_PROFILE'});return;}
+    const actor:Actor=res.locals.actor;
+    const updated=await db.transaction!(async tx=>{
+      const [changed]=await tx.query(`UPDATE eval_users SET profile=$2::jsonb,profile_version=profile_version+1
+        WHERE id=$1 AND profile_version=$3 RETURNING id`,[actor.id,JSON.stringify(p.data.profile),actor.profile_version]);
+      if(!changed) return false;
+      await tx.query('UPDATE accounts SET delivery_address=$2 WHERE user_id=$1',[actor.id,p.data.address]);
+      await tx.query('UPDATE carts SET version=version+1 WHERE user_id=$1',[actor.id]);
+      await tx.query('DELETE FROM chat_memory WHERE user_id=$1',[actor.id]);
+      return true;
+    });
+    if(!updated){res.status(409).json({error:'CART_CONFLICT'});return;}
+    res.json(p.data);
+  });
+  router.get('/orders',async(req,res)=>{
+    const cursor=z.uuid().optional().safeParse(req.query.cursor);
+    const result=cursor.success?await orderHistory(db,res.locals.actor,cursor.data):null;
+    if(!result){res.status(400).json({error:'INVALID_CURSOR'});return;}
+    res.json(result);
   });
   router.post('/agent',async(req,res)=>{
     const input=z.object({action:z.enum(['issue','revoke'])}).strict().safeParse(req.body);

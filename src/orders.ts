@@ -23,6 +23,13 @@ function snapshot(r:Row){
   return {order_id:r.id,state,simulated:true as const,can_cancel:!r.cancelled_at&&r.elapsed<dispatchSeconds,
     created_at:new Date(r.created_at).toISOString(),quote:r.quote};
 }
+export async function orderHistory(db:Db,actor:Actor,cursor?:string){
+  if(cursor && !(await ownOrder(db,actor,cursor))) return null;
+  const rows=await db.query<Row>(`SELECT ${columns} FROM orders WHERE user_id=$1
+    AND ($2::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM orders WHERE id=$2 AND user_id=$1))
+    ORDER BY created_at DESC,id DESC LIMIT 11`,[actor.id,cursor??null]);
+  return {orders:rows.slice(0,10).map(snapshot),next:rows.length>10?rows[9].id:null};
+}
 async function ownOrder(db:Db,actor:Actor,id:string){
   return (await db.query<Row>(`SELECT ${columns} FROM orders WHERE id=$1 AND user_id=$2`,[id,actor.id]))[0];
 }

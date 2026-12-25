@@ -16,6 +16,12 @@ Use one web service and a dedicated PostgreSQL database. Keep secrets, catalogue
 | TWIGGY_DATA_URL | Direct, authorized HTTPS link to the v1 ZIP, without redirects |
 | GEMINI_API_KEY | Server-side Gemini key with access to the configured model |
 
+## Feature rollout
+
+The server defaults optional switches to off. Set `TWIGGY_GROUPS=1`, `TWIGGY_VOICE=1` and `TWIGGY_WEATHER=1` on the service to enable the bonus paths after local checks. Time-based picks and Hinglish are available without switches. The weather client requests current conditions for city centres only. Speech depends on browser capabilities and user permission.
+
+Apply the additive schema on an isolated database first. Verify `npm run check:public` in CI, run the private tests and both Chrome suites locally, then manually deploy the reviewed commit. Check the two-account link, rejected stale group receipt, microphone input, audible total and time-based fallback on the hosted URL. In case of a regression, disable the affected switch or restore the previous application revision. Keep the database intact.
+
 ## Verify the service
 
 - Open /healthz on the assigned HTTPS domain. Expect status ok and mode gemini. This checks database connectivity and planner selection. A live provider request is a separate check that consumes quota.
@@ -26,6 +32,6 @@ Use one web service and a dedicated PostgreSQL database. Keep secrets, catalogue
 
 ## Limits
 
-Production Gemini chat allows four requests per account per minute, ten per minute across the service and 300 per UTC day. Fixed windows can allow boundary bursts. Failed requests can consume reservations. Provider quotas also apply and the counters cannot guarantee a billing ceiling. The evaluation launcher runs separately. Grader chat uses the local parser.
+Production chat allows 30 turns per account per minute. Gemini additionally allows four requests per account per minute, ten per minute across the service and 300 per UTC day. Fixed windows can allow boundary bursts. Each retry consumes a reservation. Failed requests can consume reservations. Provider quotas also apply and the counters cannot guarantee a billing ceiling. The evaluation launcher runs separately. Grader chat uses the local parser.
 
 Signup and grader token throttling use the socket address. A proxy may group users under one limit. Login throttling is process-local. Plan a separate migration step and shared throttling before running multiple replicas. Use only simulated profiles and orders.

@@ -58,10 +58,13 @@ async function evaluate(x,record){
   const e=x.expect,cap=Math.min(profile.budget,e.max_total??Infinity);
   // Each case gets a new HTTP app and browser account. Only the seeded database is shared.
   // Record routing and status only. Never store provider bodies, keys or raw prompts.
-  const observed={...planner,async plan(message,signal){
+  record.provider_usage=[];
+  // One approved live slot permits at most one request. Resume handles interruptions.
+  const observed={...planner,singleAttempt:true,async plan(message,signal){
+    if(live) record.provider_usage.push(null);
     try{
       nextRequest=performance.now()+interval;
-      const plan=await planner.plan(message,signal);
+      const plan=await planner.plan(message,signal,usage=>{record.provider_usage[0]=usage;});
       record.planner_action=plan.action;
       return plan;
     }catch(error){
@@ -95,6 +98,7 @@ async function evaluate(x,record){
     record.latency_ms=Math.round(performance.now()-start);
     assert.equal(events[0].mode,planner.mode);
     const results=events.filter(t=>t.type==='tool_result');
+    record.local_resolution=events[0].local===true;
     record.tools=results.map(t=>t.tool);
     record.outcome=events.at(-1).outcome;
     assert(events.at(-1).type==='turn_end',record.provider_error??'Chat failed');

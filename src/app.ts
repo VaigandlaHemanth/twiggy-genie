@@ -4,17 +4,21 @@ import {identify,issueGraderToken,type Actor} from './auth.js';
 import {approveInput,approvePreview,showPreview} from './commerce.js';
 import {profileSchema} from './catalogue.js';
 import type {Db} from './db.js';
+import {prepareChat,remember} from './conversation.js';
+import {recover} from './recovery.js';
+import type {Usage} from './usage.js';
+import {allowTraffic} from './token-limits.js';
 import {genieTurn} from './genie.js';
 import {fixture,type Planner} from './planner.js';
 import {defaultChatLimits,defaultTokenLimits,reserveChatSlot,reserveTokenSlot,type ChatLimits,type TokenLimits} from './token-limits.js';
 import {serveMcp} from './mcp.js';
-import {browserActor,browserRoutes} from './browser.js';
+import {browserActor,browserRoutes,sessionKey,featureFlags} from './browser.js';
 import {requestOrigin} from './hosting.js';
 const chatInput=z.object({message:z.string().trim().min(1).max(500)}).strict();
 
 export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Planner=fixture,
   chatLimits:ChatLimits|undefined=process.env.NODE_ENV==='production'?defaultChatLimits:undefined,
-  publicOrigin?:string) {
+  publicOrigin?:string,features=featureFlags()) {
   for(const n of [limits.seconds,limits.perSource,limits.total,...(chatLimits?[chatLimits.perAccount,chatLimits.perMinute,chatLimits.perDay]:[])]){
     if(!Number.isSafeInteger(n)||n<1) throw new Error('Invalid request limit');
   }
@@ -32,8 +36,9 @@ export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Plan
     }
     next();
   });
-  app.use('/api/browser',json,browserRoutes(db));
+  app.use('/api/browser',json,browserRoutes(db,features));
   app.use(express.static('public',{index:'index.html'}));
+  let cooldown=0;
   const runs=new Map<string,number>();
   async function actorFor(req:Request,res:Response):Promise<Actor|null>{
     const actor=await identify(db,req.get('authorization'));
@@ -88,27 +93,50 @@ export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Plan
     runs.set(actor.id,1);
     const stop=new AbortController();
     res.once('close',()=>stop.abort());
+    const started=Date.now(),attempts:(Usage|null)[]=[];
+    let outcome='interrupted';
     try{
-      // Public grader tokens must never spend the account owner's model quota.
-      const provider=actor.scope==='grader'?fixture:planner;
-      if(chatLimits && provider.mode==='gemini'){
-        const slot=await reserveChatSlot(db,actor.id,chatLimits);
-        if(!slot.allowed){
-          res.setHeader('Retry-After',String(slot.retryAfter));
-          res.status(429).json({error:'CHAT_RATE_LIMIT'});return;
-        }
+      const ctx=await prepareChat(db,actor,sessionKey(req),request.data.message);
+      const base=actor.scope==='grader'?fixture:planner;
+      const remote=base.mode==='gemini'&&!ctx.local&&!ctx.sensitive&&!ctx.problem;
+      const reserve=async()=>{
+        if(cooldown>Date.now()) return {allowed:false,retryAfter:Math.ceil((cooldown-Date.now())/1000)};
+        return chatLimits?reserveChatSlot(db,actor.id,chatLimits):{allowed:true,retryAfter:0};
+      };
+      const allowed=!chatLimits||await allowTraffic(db,actor.id);
+      const slot=allowed&&remote?await reserve():{allowed,retryAfter:60};
+      if(!slot.allowed){
+        res.setHeader('Retry-After',String(slot.retryAfter));
+        res.status(429).json({error:'CHAT_RATE_LIMIT'});return;
       }
+      const measured:Planner={...base,plan(message,signal){
+        if(!remote) return base.plan(message,signal);
+        const i=attempts.push(null)-1;
+        return base.plan(message,signal,u=>{attempts[i]=u;});
+      }};
+      const provider=recover(measured,async()=>(await reserve()).allowed,
+        seconds=>{cooldown=Math.max(cooldown,Date.now()+1000*seconds);});
       if(res.destroyed) return;
       res.status(200).set({'Content-Type':'text/event-stream; charset=utf-8','X-Accel-Buffering':'no'});
       res.flushHeaders();
-      for await (const event of genieTurn(db,actor,request.data.message,provider,stop.signal)){
+      for await (const event of genieTurn(db,actor,ctx,provider,stop.signal)){
         if(res.destroyed) break;
+        if(event.type==='turn_end'&&'outcome' in event&&event.outcome){
+          outcome=event.outcome;
+          ctx.state.pending=outcome==='clarify';
+          await remember(db,actor,ctx);
+        }
         res.write('event: '+event.type+'\ndata: '+JSON.stringify(event)+'\n\n');
       }
     } catch (error) {
       if(!res.headersSent) throw error;
-      if(!res.destroyed) res.write('event: turn_error\ndata: {"type":"turn_error","error":"TURN_FAILED"}\n\n');
+      if(!res.destroyed) res.write('event: turn_error\ndata: '+JSON.stringify({
+        type:'turn_error',error:'TURN_FAILED',retry_after:Math.max(0,Math.ceil((cooldown-Date.now())/1000))
+      })+'\n\n');
     } finally {
+      if(process.env.NODE_ENV==='production'&&attempts.length) console.info(JSON.stringify({
+        event:'chat',model:planner.model,outcome,latency_ms:Date.now()-started,attempts
+      }));
       runs.delete(actor.id);
       if(!res.destroyed) res.end();
     }

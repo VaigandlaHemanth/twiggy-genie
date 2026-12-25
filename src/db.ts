@@ -2,17 +2,30 @@ import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 export interface Db {
   query<T extends Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  transaction?<T>(work:(tx:Db)=>Promise<T>):Promise<T>;
   close(): Promise<void>;
 }
 export async function openDb(connectionString?: string, localPath?:string): Promise<Db> {
   if (connectionString) {
     const pool = new pg.Pool({connectionString});
-    return { query: async (sql, p=[]) => (await pool.query(sql,p)).rows, close: () => pool.end()};
+    return {async transaction(work){
+      const client=await pool.connect();
+      try{
+        await client.query('BEGIN');
+        const value=await work({query:async(sql,p=[])=>(await client.query(sql,p)).rows,close:async()=>{}});
+        await client.query('COMMIT');
+        return value;
+      }catch(error){await client.query('ROLLBACK');throw error;}
+      finally{client.release();}
+    },query: async (sql, p=[]) => (await pool.query(sql,p)).rows, close: () => pool.end()};
   }
   if (process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL required in production');
   const local = new PGlite(localPath);
   await local.waitReady;
-  return { query: async <T extends Record<string, unknown>>(sql: string, p: unknown[] = []) => (await local.query<T>(sql,p)).rows, close: () => local.close() };
+  return {transaction:work=>local.transaction(tx=>work({
+    query:async <T extends Record<string,unknown>>(sql:string,p:unknown[]=[])=>(await tx.query<T>(sql,p)).rows,
+    close:async()=>{}
+  })),query: async <T extends Record<string, unknown>>(sql: string, p: unknown[] = []) => (await local.query<T>(sql,p)).rows, close: () => local.close() };
 }
 export async function migrate(db: Db) {
   for (const ddl of [
@@ -39,6 +52,24 @@ export async function migrate(db: Db) {
     'CREATE UNIQUE INDEX IF NOT EXISTS accounts_email ON accounts(email_digest)',
     'CREATE TABLE IF NOT EXISTS browser_sessions (digest text PRIMARY KEY, user_id uuid NOT NULL REFERENCES accounts(user_id), expires_at timestamptz NOT NULL)',
     'CREATE INDEX IF NOT EXISTS session_expiry ON browser_sessions(expires_at)',
+    'ALTER TABLE eval_users ADD COLUMN IF NOT EXISTS profile_version integer NOT NULL DEFAULT 0',
+    'CREATE INDEX IF NOT EXISTS order_history ON orders(user_id,created_at DESC,id DESC)',
+    `CREATE TABLE IF NOT EXISTS chat_memory (
+       session_key text PRIMARY KEY, user_id uuid NOT NULL REFERENCES eval_users(id) ON DELETE CASCADE,
+       turns jsonb NOT NULL, expires_at timestamptz NOT NULL)`,
+    'CREATE INDEX IF NOT EXISTS chat_expiry ON chat_memory(expires_at)',
+    `CREATE TABLE IF NOT EXISTS group_drafts (
+       id uuid PRIMARY KEY, host uuid NOT NULL REFERENCES accounts(user_id), restaurant_id text NOT NULL REFERENCES restaurants(id), invite_hash text UNIQUE,
+       version integer NOT NULL DEFAULT 1, expires_at timestamptz NOT NULL, closed boolean NOT NULL DEFAULT false)`,
+    `CREATE TABLE IF NOT EXISTS group_members (
+       group_id uuid REFERENCES group_drafts(id) ON DELETE CASCADE, user_id uuid REFERENCES accounts(user_id),
+       items jsonb NOT NULL DEFAULT '{}', PRIMARY KEY(group_id,user_id))`,
+    'CREATE INDEX IF NOT EXISTS groups_by_member ON group_members(user_id)',
+    `CREATE TABLE IF NOT EXISTS group_receipts (
+       id uuid PRIMARY KEY, group_id uuid NOT NULL REFERENCES group_drafts(id), version integer NOT NULL,
+       quote jsonb NOT NULL, participants jsonb NOT NULL, expires_at timestamptz NOT NULL, challenged boolean NOT NULL DEFAULT false)`,
+    'ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_id uuid REFERENCES group_drafts(id)',
+    'CREATE UNIQUE INDEX IF NOT EXISTS one_group_order ON orders(group_id) WHERE group_id IS NOT NULL',
   ]) await db.query(ddl);
 }
 

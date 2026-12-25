@@ -1,8 +1,11 @@
 import {z} from 'zod';
 import {allergen,diet} from './catalogue.js';
 
+import {readUsage,type Usage} from './usage.js';
+
 export const planSchema=z.object({
   action:z.enum(['menu','search','propose','add','set','cart','preview','track','clarify']),
+  items:z.array(z.object({dish:z.string().trim().min(1).max(80),quantity:z.number().int().min(1).max(10)}).strict()).min(2).max(6).optional(),
   dish:z.string().trim().min(1).max(80).optional(),
   restaurant_name:z.string().trim().min(1).max(100).optional(),
   restaurant_id:z.string().regex(/^R\d{3}$/).optional(),dish_id:z.string().regex(/^D\d{4}$/).optional(),
@@ -12,16 +15,18 @@ export const planSchema=z.object({
   allergens:z.array(allergen).max(7).optional(),diet:diet.optional(),
 }).strict();
 export type Plan=z.infer<typeof planSchema>;
-export type Planner={mode:'fixture'|'gemini'; model:string; plan:(message:string,signal:AbortSignal)=>Promise<Plan>};
+export type Planner={mode:'fixture'|'gemini'; model:string; singleAttempt?:boolean; plan:(message:string,signal:AbortSignal,observe?:(usage:Usage|null)=>void)=>Promise<Plan>};
 
 // Narrow deterministic parser for exercising the same execution path without a provider.
 export function explicitRules(message:string):Partial<Plan>{
   const m=message.toLowerCase();
   const cap=m.match(/(?:under|within|budget(?: of)?|up to|below|max(?:imum)?)\s*₹?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))/);
   const eta=m.match(/\b(\d+)\s*min/);
+  const exclusions=m.replace(/\b(?:no|without|avoid|allergic to|exclude) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)(?:(?:,\s*| (?:and|or|aur) )(?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish))+/g,
+    group=>group.replace(/,\s*| (?:and|or|aur) /g,' no '));
   const avoided=allergen.options.filter(name=>{
     const word=name==='tree_nut'?'tree[ _-]?nuts?':name+'s?';
-    return new RegExp('(?:no |without |avoid |allergic to |exclude )'+word+'\\b|\\b'+word+'[ -]free\\b').test(m);
+    return new RegExp('(?:no |without |avoid |allergic to |exclude )'+word+'\\b|\\b'+word+'[ -]free\\b').test(exclusions);
   });
   return {...(cap?{budget:Number(cap[1])}:{}),...(eta?{max_eta_minutes:Number(eta[1])}:{}),
     ...(avoided.length?{allergens:avoided}:{}),...(/\bjain\b/.test(m)?{diet:'jain' as const}:
@@ -73,6 +78,7 @@ const instruction=[
   'Use clarify for bare confirmations or vague praise with no food preference. Never invent a dish.',
   'Use search to browse or compare options. Use propose for orders and meal requests, including a dish, cuisine, or food with dietary constraints. The server checks availability and budget.',
   'Preserve quantity including group orders up to ten, and interpret for two as quantity 2. Do not confuse a price or time with quantity.',
+  'Understand English and Roman Hindi. Preserve exclusions, rupees and minutes. For two or more different dishes requested together use propose with items, one exact dish and quantity per entry. Use clarify for alternatives or uncertain exclusions.',
   'Use dish only for a specific dish name in singular form. Meal times, diets, spice and generic food words are filters, never dish names. Dessert is the Desserts cuisine.',
   'Cuisines include Biryani, Chinese, South Indian, North Indian, Healthy, Street Food, Seafood and Desserts. Preserve exact restaurant_name. For a restaurant ID use menu.',
   'Use cart to view, preview for checkout, track for status, set with quantity for a follow-up or removal (zero), and add only with an explicit dish ID.',
@@ -81,15 +87,21 @@ const instruction=[
 export function gemini(apiKey:string,model:string,send:typeof fetch=fetch):Planner{
   if(!apiKey.trim()||!/^gemini-[\w.-]+$/.test(model)) throw Error('Set GEMINI_API_KEY and GEMINI_MODEL');
   const {$schema,...schema}=z.toJSONSchema(planSchema);
-  return {mode:'gemini',model,async plan(message,signal){
+  return {mode:'gemini',model,async plan(message,signal,observe){
     const response=await send('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
       method:'POST',headers:{'content-type':'application/json','x-goog-api-key':apiKey},redirect:'error',
       signal:AbortSignal.any([signal,AbortSignal.timeout(25000)]),
       body:JSON.stringify({systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts:[{text:message}]}],
         generationConfig:{responseMimeType:'application/json',responseJsonSchema:schema}})
     });
-    if(!response.ok) throw Error('MODEL_HTTP_'+response.status);
+    if(!response.ok){
+      const seconds=Number(response.headers.get('retry-after'));
+      throw Object.assign(Error('MODEL_HTTP_'+response.status),{quotaHint:{
+        retry_after_seconds:Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds):undefined
+      }});
+    }
     const payload=await response.json();
+    observe?.(readUsage(payload.usageMetadata));
     const candidate=payload.candidates?.[0];
     if(candidate?.finishReason!=='STOP') throw Error('MODEL_INCOMPLETE');
     const answer=candidate.content.parts.filter((p:{thought?:boolean})=>!p.thought).map((p:{text:string})=>p.text).join('');

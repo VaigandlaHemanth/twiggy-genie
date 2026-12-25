@@ -23,6 +23,12 @@ async function reserve(db:Db,start:number,bucket:string,max:number){
   `,[bucket,start,max]))[0];
 }
 
+export async function allowTraffic(db:Db,user:string){
+  const minute=Math.floor(Date.now()/60000)*60;
+  await db.query("DELETE FROM eval_token_windows WHERE start_s<$1 AND bucket LIKE 'traffic:%'",[minute-120]);
+  return reserve(db,minute,'traffic:'+user,30);
+}
+
 // Shared across processes. Failed submissions still consume earlier reservations.
 export async function reserveChatSlot(db:Db,account:string,limits:ChatLimits,now=Date.now()){
   const epoch=Math.floor(now/1000), minute=epoch-epoch%60, day=epoch-epoch%86400;

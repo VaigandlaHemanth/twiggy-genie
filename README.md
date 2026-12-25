@@ -6,6 +6,17 @@ Twiggy Genie is a simulated food-ordering assistant. Search by city and preferen
 
 See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](DEPLOYMENT.md) for Render and Neon. The repository excludes the organizer archive, extracted catalogue, test inputs, raw evaluation reports, local databases and credentials.
 
+## Preview the new features locally
+
+After the Windows setup below, run `npm.cmd run demo` and open [the local preview](http://127.0.0.1:3100). It uses the local parser and an empty in-memory database. On exit the preview discards accounts and orders. It enables group ordering and speech controls. Set `TWIGGY_WEATHER=1` to also request city-level weather. The hosted release may have different feature flags.
+
+1. Create an account in Hyderabad, select Vegetarian, exclude Peanut and set a ₹3,000 cap. Use **Edit preferences** to change it later. **Account → Order history** shows saved receipts.
+2. In **Ask Genie**, try “Show veg biryani under ₹300”, “No peanuts”, “Add the second one”, “Make it two”, “Show my cart”. Choose from the numbered dish list. If two portions exceed the cap, the cart stays at one. **Clear chat** resets choices. Empty the cart to remove cart-specific limits.
+3. In an empty cart with a fresh chat, try “Order veg dum biryani (combo) and paneer biryani (large) from Masala Point”. Check that both appear on one receipt for ₹514. The simulator requires a separate confirmation to place the order.
+4. Try “₹300 ke andar veg biryani, moongfali nahi” and “Do kar do”. **Speak** fills an editable draft in supported browsers. Choose **Read replies** for spoken answers and totals. Recognition may run through the browser vendor's service. Twiggy stores no recordings. Type if speech is unavailable.
+5. Open a restaurant menu and choose **Start group order**. Open its link in a separate browser profile, sign up in the same city, join and add a dish. The host reviews and confirms the shared order. Only the host sees the final order in history. The link expires after two hours. Replacing the link preserves existing members. Closing the group ends access.
+6. Choose **Picks for you** to see up to three dishes ranked by meal time in India, price constraints, rating and speed. With weather enabled the app considers city conditions from [Open-Meteo](https://open-meteo.com/). Unavailable weather leaves meal-time recommendations working.
+
 ## Try the hosted app
 
 The first visit may take a minute while the free service wakes up. Create a demo account with a unique example email, a new password of at least 12 characters and a fictional delivery address. No email verification or password reset is available. The simulated ETA uses the selected city's centre. Avoid entering real personal details in the app or chat.
@@ -34,7 +45,7 @@ Open http://127.0.0.1:3000 in Chrome. Use this same hostname for receipt links. 
 
 ## Chat providers and evaluations
 
-The default parser is a deterministic development fixture with limited English patterns. The browser labels its mode. For a live run set GEMINI_API_KEY and GEMINI_MODEL in the server process environment to a valid key and a model ID supporting structured output on generateContent. The app does not automatically read a .env file. Restart npm start after configuration. Live chat sends the message to Google. Use simulated details only. Model calls can consume quota.
+The default parser uses a limited set of English and Hinglish patterns. The browser labels its mode. For a live run set GEMINI_API_KEY and GEMINI_MODEL in the server process environment to a valid key and a model ID supporting structured output on generateContent. The app does not automatically read a .env file. Restart npm start after configuration. Live chat resolves short references and some structured requests locally. Other prompts go to Google after normalization. Use simulated details only. Model calls can consume quota.
 
 ```powershell
 npm.cmd test
@@ -44,6 +55,7 @@ npm.cmd run check:mcp
 npm.cmd run eval
 # Optional, with Chrome and Playwright installed locally
 npm.cmd run check:browser
+npm.cmd run check:extras
 # Only after setting both Gemini variables and checking quota
 npm.cmd run eval:live
 ```
@@ -71,6 +83,18 @@ POST /api/eval/token accepts JSON such as `{"diet":"veg","allergens":["peanut"],
 For grader checkout, show the preview, request user confirmation and call place_order with its confirmation_id. Above ₹2,000 the first call returns HIGH_VALUE_CONFIRMATION_REQUIRED. After a distinct approval call preview_order with confirm_high_value_preview_id set to that ID, then retry place_order. The external client owns the user's confirmation UI. Browser-linked MCP accounts instead receive approval_url from preview_order. Open it in the signed-in browser to approve. Calling place_order with that same ID after approval returns the existing order.
 
 ## Evaluation and verification
+
+The public GitHub Actions workflow runs `npm run check:public` with disposable PostgreSQL 17 and generated menu records. It needs no organizer data, model key or deployment credentials. The full local suite also uses the private, verified v1 inputs. The two-account browser check uses simulated speech events and checks the response sent to the browser reader. Test actual microphone capture and playback on a supported device before demonstrating voice.
+
+Live evaluations keep one provider request per approved slot at most. Reports distinguish local resolutions, interrupted attempts, retries and first-pass results. Gemini usage comes from the response metadata when available. For optional estimates set `GEMINI_RATES_JSON` to JSON with the exact model string, an ISO date and numeric input, cached and output rates in USD per million tokens. Missing usage or pricing leaves the estimate unknown. Billing is separate.
+
+### Local integration results on 25 December 2026
+
+The integrated branch passed 101 of 101 automated checks with PostgreSQL 17.12 and PGlite, including 36 new feature checks and 15 separately authored walkthrough cases. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked two independent accounts, a shared order, a two-dish receipt, profile edits, history, simulated speech events and widths from 320 through 1280 pixels.
+
+The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 19 ms median and 54 ms p95 in a run alongside other tests. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
+
+### Earlier benchmark
 
 On 25 December 2026 the updated login and named menu build passed **50 tests with zero skips** using PostgreSQL 17.12 and PGlite. The standalone SDK checked all eight required tools on loopback. Chrome checked email login, name-based chat and search, revised carts in two tabs, tracking, cancellation, both checkout paths and responsive layouts from 320 to 1280 pixels.
 

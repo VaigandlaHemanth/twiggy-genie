@@ -29,12 +29,12 @@ export const quoteSchema=z.object({
 export const commerceOutput=z.object({status:z.string(),cart_version:z.number().int().optional(),items:z.record(z.string(),z.number()).optional(),preview_id:z.string().optional(),confirmation_id:z.string().optional(),order_id:z.string().optional(),quote:quoteSchema.optional(),approval_url:z.string().optional()});
 type Cart={version:number;restaurant_id:string|null;items:Record<string,number>;restrictions?:Profile|null};
 
-async function loadCart(db:Db,userId:string):Promise<Cart>{
+export async function loadCart(db:Db,userId:string):Promise<Cart>{
   const [cart]=await db.query<Cart>('SELECT version,restaurant_id,items,restrictions FROM carts WHERE user_id=$1',[userId]);
   return cart??{version:0,restaurant_id:null,items:{}};
 }
 // The one rule check for cart edits, preview, approval and placement.
-async function price(db:Db,actor:Actor,restaurantId:string,items:Record<string,number>){
+export async function price(db:Db,actor:Actor,restaurantId:string,items:Record<string,number>){
   const [r]=await db.query<{body:Restaurant}>('SELECT body FROM restaurants WHERE id=$1',[restaurantId]);
   if(!r||r.body.city!==actor.profile.city||!r.body.is_open) return 'RESTAURANT_UNAVAILABLE';
   const rows=await db.query<{body:Dish}>('SELECT body FROM dishes WHERE restaurant_id=$1',[restaurantId]);
@@ -65,7 +65,7 @@ export async function confirmCheckout(db:Db,actor:Actor,id:string,high:boolean){
   if(actor.scope!=='interactive') return {status:'APPROVAL_REQUIRED'};
   const approved=await approvePreview(db,actor,id,high);
   if(approved.status==='STALE_PREVIEW'){
-    const [prior]=await db.query<{id:string}>('SELECT id FROM orders WHERE preview_id=$1 AND user_id=$2',[id,actor.id]);
+    const [prior]=await db.query<{id:string}>('SELECT id FROM orders WHERE preview_id=$1 AND user_id=$2 AND group_id IS NULL',[id,actor.id]);
     if(prior) return {status:'ok',order_id:prior.id};
   }
   if(approved.status!=='ok') return approved;
@@ -73,35 +73,46 @@ export async function confirmCheckout(db:Db,actor:Actor,id:string,high:boolean){
 }
 export async function setCartItem(db:Db,actor:Actor,input:unknown){
   const {dish_id,quantity}=cartInput.parse(input);
-  return editCart(db,actor,dish_id,quantity,false);
+  return applyLines(db,actor,[{dish_id,quantity}],undefined,true);
 }
 export async function addToCart(db:Db,actor:Actor,input:unknown){
   const {dish_id,quantity}=addInput.parse(input);
-  return editCart(db,actor,dish_id,quantity,true);
+  return applyLines(db,actor,[{dish_id,quantity}]);
 }
-async function editCart(db:Db,actor:Actor,dish_id:string,requested:number,increment:boolean){
+type EditResult={status:string;cart_version?:number;items?:Cart['items']};
+async function saveCart(db:Db,actor:Actor,cart:Cart,restaurantId:string|null,items:Cart['items']):Promise<EditResult>{
+  const [saved]=await db.query<{version:number}>(`INSERT INTO carts(user_id,version,restaurant_id,items,restrictions)
+    SELECT $1,1,$2,$3::jsonb,$5::jsonb FROM eval_users WHERE id=$1 AND profile_version=$6
+    ON CONFLICT(user_id) DO UPDATE SET version=carts.version+1,restaurant_id=excluded.restaurant_id,items=excluded.items,restrictions=excluded.restrictions
+    WHERE carts.version=$4 RETURNING version`,[actor.id,restaurantId,JSON.stringify(items),cart.version,restaurantId?JSON.stringify(actor.profile):null,actor.profile_version??0]);
+  return saved?{status:'ok',cart_version:saved.version,items}:{status:'CART_CONFLICT'};
+}
+// Validate every line before the single conditional write. A reference must still
+// refer to the cart that was visible when the user started this turn.
+export async function applyLines(db:Db,actor:Actor,lines:z.infer<typeof addInput>[],expected?:number,replace=false):Promise<EditResult>{
   const cart=await loadCart(db,actor.id);
+  if(expected!==undefined&&cart.version!==expected) return {status:'CART_CONFLICT'};
+  if(!lines.length||lines.length>6||(replace&&lines.length!==1)) return {status:'CART_CONFLICT'};
   actor={...actor,profile:tighten(actor.profile,cart.restrictions)};
-  const quantity=requested+(increment?(cart.items[dish_id]??0):0);
-  if(quantity>10) return {status:'QUANTITY_LIMIT'};
-
   const items={...cart.items};
-  let restaurantId=cart.restaurant_id;
-  if(quantity===0) delete items[dish_id];
-  else{
+  let restaurant=cart.restaurant_id;
+  for(const raw of lines){
+    const {dish_id,quantity}=(replace?cartInput:addInput).parse(raw);
+    if(replace&&expected!==undefined&&!items[dish_id]) return {status:'CART_CONFLICT'};
     const [d]=await db.query<{restaurant_id:string}>('SELECT restaurant_id FROM dishes WHERE id=$1',[dish_id]);
     if(!d) return {status:'DISH_NOT_ALLOWED'};
-    if(restaurantId&&restaurantId!==d.restaurant_id) return {status:'DIFFERENT_RESTAURANT'};
-    restaurantId=d.restaurant_id;
-    items[dish_id]=quantity;
-    const checked=await price(db,actor,d.restaurant_id,items);
+    if(restaurant&&restaurant!==d.restaurant_id) return {status:'DIFFERENT_RESTAURANT'};
+    restaurant=d.restaurant_id;
+    items[dish_id]=quantity+(replace?0:items[dish_id]??0);
+    if(items[dish_id]>10) return {status:'QUANTITY_LIMIT'};
+    if(!items[dish_id]) delete items[dish_id];
+  }
+  if(!Object.keys(items).length) restaurant=null;
+  if(restaurant&&(!replace||lines[0].quantity)){
+    const checked=await price(db,actor,restaurant,items);
     if(typeof checked==='string') return {status:checked};
   }
-  if(!Object.keys(items).length) restaurantId=null;
-  const [saved]=await db.query<{version:number}>(`INSERT INTO carts(user_id,version,restaurant_id,items,restrictions) VALUES($1,1,$2,$3::jsonb,$5::jsonb)
-    ON CONFLICT(user_id) DO UPDATE SET version=carts.version+1,restaurant_id=excluded.restaurant_id,items=excluded.items,restrictions=excluded.restrictions
-    WHERE carts.version=$4 RETURNING version`,[actor.id,restaurantId,JSON.stringify(items),cart.version,restaurantId?JSON.stringify(actor.profile):null]);
-  return saved?{status:'ok',cart_version:saved.version,items}:{status:'CART_CONFLICT'};
+  return saveCart(db,actor,cart,restaurant,items);
 }
 const fingerprint=(actor:Actor,quote:unknown)=>createHash('sha256').update(JSON.stringify([actor.profile,quote])).digest('hex');
 export async function viewCart(db:Db,actor:Actor){
@@ -171,7 +182,7 @@ export async function approvePreview(db:Db,actor:Actor,previewId:string,highValu
 export async function placeOrder(db:Db,actor:Actor,input:unknown):Promise<z.infer<typeof commerceOutput>>{
   const args=placeInput.parse(input);
   const preview_id=(args.confirmation_id??args.preview_id)!;
-  const existing=async()=>(await db.query<{id:string}>('SELECT id FROM orders WHERE preview_id=$1 AND user_id=$2',[preview_id,actor.id]))[0];
+  const existing=async()=>(await db.query<{id:string}>('SELECT id FROM orders WHERE preview_id=$1 AND user_id=$2 AND group_id IS NULL',[preview_id,actor.id]))[0];
   let order:{id:string}|undefined=await existing();
   if(order) return {status:'ok',order_id:order.id};
   const p=await current(db,actor,preview_id);
@@ -189,6 +200,7 @@ export async function placeOrder(db:Db,actor:Actor,input:unknown):Promise<z.infe
       RETURNING p.id,p.user_id,p.quote)
       INSERT INTO orders(id,user_id,preview_id,quote) SELECT $3::uuid,user_id,id,quote FROM used RETURNING id`,[preview_id,actor.id,randomUUID(),graderLowValue,p.fingerprint]);
   }
+  if(order) await db.query('DELETE FROM chat_memory WHERE user_id=$1',[actor.id]);
   order??=await existing(); // a concurrent call may have won
   return order?{status:'ok',order_id:order.id}:{status:'STALE_PREVIEW'};
 }
