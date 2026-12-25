@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {makeApp} from '../dist/src/app.js';
@@ -22,14 +23,21 @@ try{
   const heading=name=>page.getByRole('heading',{name,exact:true}).waitFor();
   await page.goto(root);
   await heading('Set your preferences');
+  for(const width of [320,390,768,1280]){
+    await page.setViewportSize({width,height:844});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Entry overflow at '+width);
+  }
+  assert.doesNotMatch(await page.locator('body').innerText(),/sign-in key/i);
   await page.getByLabel('Peanut').check();
   await page.getByLabel('Budget (₹)').fill('7000');
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/entry.png',fullPage:true});
+  const email='user@example.test',password=randomUUID();
+  await page.locator('#join [name=email]').fill(email);
+  await page.locator('#join [name=password]').fill(password);
+  await page.locator('#join [name=address]').fill('4 Sample Lane');
   await click('Create account & browse');
-  const key=await page.locator('.key').innerText();
-  assert.equal(key.length,43);
-  await click('I saved my key');
   await page.locator('.openMenu').first().waitFor();
+  assert.match(await page.locator('#summary').innerText(),/4 Sample Lane/);
   assert.equal(await page.locator('#results .add').count(),0);
   assert.doesNotMatch(await page.locator('#results').innerText(),/\bR\d{3}\b|Tiffin Express \d+/);
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/browse.png'});
@@ -47,6 +55,7 @@ try{
   await page.waitForSelector('.specialties:text("Veg Dum Biryani")');
   await click('Dishes');
   await page.waitForSelector('.dishResults .add');
+  assert.doesNotMatch(await page.locator('#results').innerText(),/\b[DR]\d{3,4}\b/);
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/dishes.png'});
   await click('Restaurants');
   await search.fill('');
@@ -62,6 +71,8 @@ try{
   await click('Review order');
   await heading('Constraint Receipt');
   assert.match(await page.locator('.checks').innerText(),/Peanut/);
+  assert.match(await page.locator('.checks').innerText(),/4 Sample Lane/);
+  assert.equal(new URL(page.url()).hash,'');
   const other=await page.context().newPage();
   await other.goto(root);
   await other.getByRole('button',{name:'+',exact:true}).click({timeout:7000});
@@ -79,13 +90,20 @@ try{
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/receipt.png'});
   await page.locator('#modal .primary').click();
   await heading('Your order');
+  const orderText=await page.locator('#modal').innerText();
+  assert.match(orderText,/Simulated order #[A-F0-9]{8}\b/);
+  assert.doesNotMatch(orderText,/\b[DR]\d{3,4}\b|[a-f0-9]{8}-[a-f0-9]{4}/i);
+  if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/tracking.png'});
   assert.equal((await db.query('SELECT * FROM orders')).length,1);
   await click('Close');await click('Account');await click('Sign out');
-  await page.locator('#login input').waitFor();
+  await page.locator('#login [name=email]').waitFor();
   assert(await page.locator('#track').isHidden());
-  await page.locator('#login input').fill(key);
+  assert.doesNotMatch(await page.locator('body').innerText(),/sign-in key/i);
+  await page.locator('#login [name=email]').fill(email.toUpperCase());
+  await page.locator('#login [name=password]').fill(password);
   await page.locator('#login button').click();
   await click('Latest order');await heading('Your order');
+  assert((await page.locator('#modal').innerText()).includes(orderText.match(/#[A-F0-9]{8}/)[0]));
   await click('Close');
   await page.locator('#shop .openMenu').first().waitFor();
   for(const width of [320,360,390,768,900,1280,390]){
@@ -96,10 +114,11 @@ try{
   await page.evaluate(()=>window.scrollTo(0,0));
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/mobile.png'});
   await page.locator('#askTab').click();
-  await page.getByLabel('Ask Genie',{exact:true}).fill('Show R100');
+  await page.getByLabel('Ask Genie',{exact:true}).fill('Show me the Masala Point menu');
   await click('Send');
   await page.locator('#trace').getByText(/matching dishes/).waitFor();
   assert.equal(await page.locator('.full h3').innerText(),'Masala Point');
+  assert.doesNotMatch(await page.locator('body').innerText(),/\b[DR]\d{3,4}\b|get_menu|preview_order|add_to_cart/);
   await click('← Back to results');
   await page.locator('.openMenu').first().click();
   await click('Add');
@@ -116,6 +135,18 @@ try{
   await page.locator('.ack input').check();
   await page.locator('#modal .primary').click();
   await heading('Your order');
+  assert.equal((await db.query('SELECT * FROM orders')).length,2);
+  page.once('dialog',d=>d.accept());
+  await click('Cancel order');await page.getByText('Cancelled',{exact:true}).waitFor();
+  await click('Close');
+  await page.getByLabel('Ask Genie',{exact:true}).fill('Order a veg dum biryani');
+  await click('Send');await heading('Constraint Receipt');
+  assert.match(await page.locator('#modal').innerText(),/Veg Dum Biryani/i);
+  assert.doesNotMatch(await page.locator('body').innerText(),/\b[DR]\d{3,4}\b|search_restaurants|preview_order|add_to_cart/);
+  await click('Close');
+  await page.getByLabel('Ask Genie',{exact:true}).fill('make it two');
+  await click('Send');await heading('Constraint Receipt');
+  assert.match(await page.locator('#modal').innerText(),/2 × Veg Dum Biryani/i);
   assert.equal((await db.query('SELECT * FROM orders')).length,2);
   assert.deepEqual(failures,[]);
   console.log('Chrome passed signup, restaurant and dish search, hidden catalogue numbers, rating filters, menu navigation, cross-tab stale receipt, mobile layout, ordinary and high-value checkout, login, order tracking and streamed menu.');

@@ -7,9 +7,14 @@ import {approveInput,confirmCheckout,showPreview} from './commerce.js';
 import type {Db} from './db.js';
 import {commerceTools,menuTool} from './tools.js';
 import {requestOrigin} from './hosting.js';
+import {credentials,hashPassword,matchesPassword} from './passwords.js';
 
 const secret=()=>randomBytes(32).toString('base64url');
 const keySchema=z.object({key:z.string().regex(/^[a-zA-Z0-9_-]{43}$/)}).strict();
+const signupSchema=credentials.extend({
+  address:z.string().trim().min(3).max(120).regex(/^[^\r\n\x00]+$/),
+  profile:browserProfile
+});
 const lifetime=8*60*60*1000;
 const cookieName='twiggy_session';
 const readCookie=(req:Request)=>req.headers.cookie?.match(/(?:^|;\s*)twiggy_session=([\w-]{43})(?:;|$)/)?.[1];
@@ -29,6 +34,22 @@ async function signIn(db:Db,id:string,res:Response){
   await db.query('DELETE FROM browser_sessions WHERE expires_at<=now()');
   await db.query("INSERT INTO browser_sessions VALUES($1,$2,now()+interval '8 hours')",[digest(token),id]);
   res.cookie(cookieName,token,{...options,maxAge:lifetime});
+}
+
+async function loginAccount(db:Db,body:unknown){
+  const legacy=keySchema.safeParse(body);
+  if(legacy.success){
+    const [user]=await db.query<Actor>(`SELECT id,profile FROM accounts a JOIN eval_users u
+      ON a.user_id=u.id WHERE a.key_digest=$1 AND a.email_digest IS NULL
+      AND u.expires_at>now() AND u.scope='interactive'`,[digest(legacy.data.key)]);
+    return user;
+  }
+  const input=credentials.safeParse(body);
+  if(!input.success) return;
+  const [user]=await db.query<Actor & {password_hash:string}>(`SELECT id,profile,password_hash
+    FROM accounts a JOIN eval_users u ON a.user_id=u.id WHERE a.email_digest=$1
+    AND u.expires_at>now() AND u.scope='interactive'`,[digest(input.data.email)]);
+  if(await matchesPassword(input.data.password,user?.password_hash)) return user;
 }
 
 export function browserRoutes(db:Db){
@@ -51,23 +72,30 @@ export function browserRoutes(db:Db){
     next();
   });
   router.post('/signup',async(req,res)=>{
-    const profile=browserProfile.safeParse(req.body);
-    if(!profile.success){res.status(400).json({error:'INVALID_PROFILE'});return;}
-    const id=randomUUID(),key=secret();
-    // The one-time display key is random. It cannot be chosen by the user or used as an MCP token.
-    await db.query(`WITH created AS (
-      INSERT INTO eval_users(id,token_digest,profile,expires_at,scope)
-      VALUES($1,$2,$3::jsonb,'infinity','interactive') RETURNING id)
-      INSERT INTO accounts(user_id,key_digest) SELECT id,$4 FROM created`,
-      [id,digest(secret()),JSON.stringify(profile.data),digest(key)]);
+    const input=signupSchema.safeParse(req.body);
+    if(!input.success){res.status(400).json({error:'INVALID_PROFILE'});return;}
+    const {profile,address,email,password}=input.data;
+    const id=randomUUID(),passwordHash=await hashPassword(password);
+    // One statement so a concurrent duplicate email cannot leave an orphan profile.
+    try{
+      await db.query(`WITH created AS (
+        INSERT INTO eval_users(id,token_digest,profile,expires_at,scope)
+        VALUES($1,$2,$3::jsonb,'infinity','interactive') RETURNING id)
+        INSERT INTO accounts(user_id,email_digest,password_hash,delivery_address)
+        SELECT id,$4,$5,$6 FROM created`,
+        [id,digest(secret()),JSON.stringify(profile),digest(email),passwordHash,address]);
+    }catch(err){
+      if((err as {code?:string})?.code==='23505'){
+        res.status(409).json({error:'ACCOUNT_UNAVAILABLE'});return;
+      }
+      throw err;
+    }
     await signIn(db,id,res);
-    res.status(201).json({profile:profile.data,key});
+    res.status(201).json({profile,address});
   });
   router.post('/login',async(req,res)=>{
-    const body=keySchema.safeParse(req.body);
-    const [user]=body.success?await db.query<Actor>(`SELECT id,profile FROM accounts a JOIN eval_users u
-      ON a.user_id=u.id WHERE a.key_digest=$1 AND u.expires_at>now() AND u.scope='interactive'`,[digest(body.data.key)]):[];
-    if(!user){res.status(401).json({error:'INVALID_KEY'});return;}
+    const user=await loginAccount(db,req.body);
+    if(!user){res.status(401).json({error:'INVALID_LOGIN'});return;}
     await signIn(db,user.id,res);
     res.json({profile:user.profile});
   });
@@ -84,8 +112,11 @@ export function browserRoutes(db:Db){
   });
   router.get('/me',async(_req,res)=>{
     const actor:Actor=res.locals.actor;
-    const [last]=await db.query<{id:string}>('SELECT id FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',[actor.id]);
-    res.json({profile:actor.profile,last_order_id:last?.id});
+    const [account]=await db.query<{address:string|null;last_order_id:string|null}>(`
+      SELECT delivery_address AS address,
+        (SELECT id FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1) AS last_order_id
+      FROM accounts WHERE user_id=$1`,[actor.id]);
+    res.json({profile:actor.profile,address:account?.address??undefined,last_order_id:account?.last_order_id??undefined});
   });
   router.post('/agent',async(req,res)=>{
     const input=z.object({action:z.enum(['issue','revoke'])}).strict().safeParse(req.body);
@@ -107,7 +138,17 @@ export function browserRoutes(db:Db){
     if(!tool||tool.name==='place_order'||!tool.inputSchema.safeParse(req.body).success){
       res.status(400).json({error:'INVALID_ACTION'});return;
     }
-    res.json(tool.outputSchema.parse(await tool.run(db,actor,req.body)));
+    const result=tool.outputSchema.parse(await tool.run(db,actor,req.body));
+    // A cart that no longer qualifies has no quote. Keep its removal buttons readable.
+    if(tool.name==='view_cart'&&'items' in result&&result.items&&!result.quote){
+      const ids=Object.keys(result.items);
+      if(ids.length){
+        const names=await db.query<{id:string;name:string}>(
+          "SELECT id, body->>'name' AS name FROM dishes WHERE id=ANY($1::text[])",[ids]);
+        res.json({...result,item_names:Object.fromEntries(names.map(d=>[d.id,d.name]))});return;
+      }
+    }
+    res.json(result);
   });
   router.get('/receipt/:id',async(req,res)=>{
     const id=approveInput.shape.preview_id.safeParse(req.params.id);

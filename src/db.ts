@@ -31,6 +31,12 @@ export async function migrate(db: Db) {
     'CREATE TABLE IF NOT EXISTS orders (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES eval_users(id), preview_id uuid UNIQUE NOT NULL REFERENCES previews(id), quote jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now())',
     'ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at timestamptz',
     'CREATE TABLE IF NOT EXISTS accounts (user_id uuid PRIMARY KEY REFERENCES eval_users(id), key_digest text UNIQUE NOT NULL, agent_until timestamptz)',
+    // Keep existing key-based accounts usable. New ones have no sign-in key.
+    'ALTER TABLE accounts ALTER COLUMN key_digest DROP NOT NULL',
+    'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_digest text',
+    'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS password_hash text',
+    'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS delivery_address text',
+    'CREATE UNIQUE INDEX IF NOT EXISTS accounts_email ON accounts(email_digest)',
     'CREATE TABLE IF NOT EXISTS browser_sessions (digest text PRIMARY KEY, user_id uuid NOT NULL REFERENCES accounts(user_id), expires_at timestamptz NOT NULL)',
     'CREATE INDEX IF NOT EXISTS session_expiry ON browser_sessions(expires_at)',
   ]) await db.query(ddl);

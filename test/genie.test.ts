@@ -32,6 +32,17 @@ async function setup(planner:Planner=fixture,profile:Profile={diet:'veg',allerge
 }
 
 const modelPlan=(plan:Plan):Planner=>({mode:'gemini',model:'mock',async plan(){return plan;}});
+test('Genie opens menus by display name and offers choices for duplicate names without editing the cart',async t=>{
+  const {actor,turn,close}=await setup();t.after(close);
+  const one=await turn('Show me the Masala Point menu');
+  assert.equal(one.at(-1).outcome,'results');
+  assert.equal(one.find(e=>e.tool==='get_menu'&&e.result).result.restaurant.id,'R100');
+  const two=await turn('Menu for Tiffin Express');
+  assert.equal(two.at(-1).outcome,'clarify');
+  assert.equal(two.find(e=>e.tool==='search_restaurants'&&e.result).result.restaurants.length,2);
+  assert(!two.some(e=>e.tool==='get_menu'));
+  assert.equal((await viewCart(db,actor)).status,'EMPTY_CART');
+});
 test('credential-like messages never reach the model',async t=>{
   let calls=0;
   const {turn,close}=await setup({mode:'gemini',model:'mock',async plan(){calls++;return {action:'cart'};}});t.after(close);

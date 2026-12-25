@@ -40,7 +40,8 @@ test('Render HTTP ingress uses the pinned HTTPS origin for signup and chat',asyn
   assert.equal((await call('/healthz',undefined,undefined,'localhost')).status,403);
   const profile={diet:'veg',allergens:[],city:'Delhi',budget:500};
   assert.equal((await call('/api/browser/signup',profile,'http://'+host)).status,403);
-  const signup=await call('/api/browser/signup',profile);
+  const signup=await call('/api/browser/signup',{profile,email:'host@example.test',
+    password:'demo hosting sample',address:'42 Demo Street'});
   assert.equal(signup.status,201);
   const chat=await call('/api/chat',{message:'my cart'},undefined,host,signup.cookie);
   assert.equal(chat.status,200);assert.match(chat.text,/turn_end/);

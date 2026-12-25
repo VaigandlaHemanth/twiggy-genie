@@ -21,7 +21,8 @@ test('a local account can sign back in after the disk database is reopened',asyn
   }
   try{
     const profile={city:'Pune',diet:'jain',allergens:['soy'],budget:600};
-    const {key}=await request('signup',profile);
-    assert.deepEqual((await request('login',{key})).profile,profile);
+    const login={email:'restart@example.test',password:'testing a restart'};
+    await request('signup',{profile,...login,address:'42 Demo Street'});
+    assert.deepEqual((await request('login',login)).profile,profile);
   }finally{await rm(dir,{recursive:true,force:true,maxRetries:3});}
 });

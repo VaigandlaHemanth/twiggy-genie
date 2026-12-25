@@ -4,7 +4,9 @@ Express serves a small static browser client, server-sent chat events and a stat
 
 ## Accounts
 
-A browser account gets a generated 256-bit random sign-in key. Only its SHA-256 digest is retained. This is a private demo credential with no email verification, recovery or managed identity service. A separate random session cookie is HttpOnly, SameSite Strict and expires after eight hours. Browser POSTs require JSON and matching Origin. The app uses Secure cookies in production. Local mode binds to loopback. Hosted mode pins the HTTPS origin to the Render hostname for browser writes and receipt links. It ignores forwarded host and protocol headers. Agent credentials are independently rotated and expire in two hours. Public grader tokens have their own account scope and quota. The legacy approval bearer exists only for internal fixtures.
+New accounts use email and password. The server uses a unique SHA-256 digest of the trimmed, lowercase email for lookup. This does not anonymize guessable addresses. It hashes each password with Node's async scrypt and a random 16-byte salt (N = 32768, r = 8, p = 3). Legacy accounts retain their original sign-in key digest. There is no verification or password recovery. Use fictional addresses. The account stores a simulated street address separately from the ordering profile and excludes it from model prompts and MCP results.
+
+A separate random session cookie is HttpOnly, SameSite Strict and expires after eight hours. Browser POSTs require JSON and matching Origin. The app uses Secure cookies in production. Local mode binds to loopback. Hosted mode pins the HTTPS origin to the Render hostname for browser writes and receipt links. It ignores forwarded host and protocol headers. Agent credentials are independently rotated and expire in two hours. Public grader tokens have their own account scope and quota. The legacy approval bearer exists only for internal fixtures.
 
 ## Conversation
 

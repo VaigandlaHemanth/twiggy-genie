@@ -100,7 +100,11 @@ export async function searchRestaurants(db:Db,p:Profile,raw:unknown):Promise<z.i
   type Match=z.infer<typeof searchOutput>['restaurants'][number];
   const matched=new Map<string,Match>();
   for(const {restaurant:r,dish:d} of rows){
-    if(f.restaurant_name&&r.name.toLowerCase()!==f.restaurant_name.toLowerCase()) continue;
+    if(f.restaurant_name){
+      const suffix=' '+Number(r.id.slice(1));
+      const shown=r.name.endsWith(suffix)?r.name.slice(0,-suffix.length):r.name;
+      if(![r.name,shown].some(name=>name.toLowerCase()===f.restaurant_name!.toLowerCase())) continue;
+    }
     if(f.dish&&!f.dish.toLowerCase().split(/\s+/).every(word=>d.name.toLowerCase().includes(word))) continue;
     if(f.cuisine&&!r.cuisine.toLowerCase().includes(f.cuisine.toLowerCase())) continue;
     if(r.rating<(f.min_rating??0)||!eligible(d,p)||(f.veg_only&&d.veg_type!=='veg')) continue;

@@ -56,8 +56,18 @@ export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planne
     if(fits.status==='no_match') return yield* finish('refusal','No eligible meal fits that quantity and budget. Would fewer portions work?');
     return yield* finish('clarify','Which dish would you like for that many portions?');
   }
-  if(plan.action==='menu'&&plan.restaurant_id){
-    const args={restaurant_id:plan.restaurant_id};
+  if(plan.action==='menu'&&(plan.restaurant_name||plan.restaurant_id)){
+    let id=plan.restaurant_id;
+    if(!id||!message.toUpperCase().includes(id)){
+      if(!plan.restaurant_name) return yield* finish('clarify','Which restaurant menu would you like to see?');
+      const matches=(yield* call(db,constrained,'search_restaurants',{
+        restaurant_name:plan.restaurant_name,limit:20
+      })) as z.infer<typeof searchOutput>;
+      if(!matches.restaurants.length) return yield* finish('refusal','I couldn’t find an open restaurant by that name with matching dishes in your city.');
+      if(matches.restaurants.length>1) return yield* finish('clarify','Which location would you like? Choose a menu below by cuisine, rating or delivery time.');
+      id=matches.restaurants[0].id;
+    }
+    const args={restaurant_id:id};
     yield {type:'tool_start',tool:menuTool.name,args};
     const result=await menuTool.invoke(db,constrained,args);
     yield {type:'tool_result',tool:menuTool.name,result};
@@ -105,7 +115,7 @@ export async function* genieTurn(db:Db,actor:Actor,message:string,planner:Planne
   }else{
     if(!dishId || (plan.action==='add'&&!message.toUpperCase().includes(dishId)) ||
       (plan.action==='set'&&plan.dish_id&&!message.toUpperCase().includes(plan.dish_id)) ||
-      (plan.action!=='set'&&quantity===0)) return yield* finish('clarify','Which dish ID should I use?');
+      (plan.action!=='set'&&quantity===0)) return yield* finish('clarify','Which dish would you like? Tell me its name or choose it from the menu.');
     signal.throwIfAborted();
     const edited=yield* call(db,constrained,plan.action==='set'?'set_cart_item':'add_to_cart',{dish_id:dishId,quantity});
     if(edited.status!=='ok') return yield* finish('refusal',failed(edited.status));

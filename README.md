@@ -1,8 +1,16 @@
 # Twiggy Genie
 
+[Open the live demo](https://twiggy-genie-rvek.onrender.com/) · [Health check](https://twiggy-genie-rvek.onrender.com/healthz) · [MCP endpoint](https://twiggy-genie-rvek.onrender.com/mcp)
+
 Twiggy Genie is a simulated food-ordering assistant. Search by city and preferences, check the quoted price and delivery estimate, then approve a versioned cart. Browser chat and external MCP clients share the same order service. No restaurant or payment provider is contacted.
 
 See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](DEPLOYMENT.md) for Render and Neon. The repository excludes the organizer archive, extracted catalogue, test inputs, raw evaluation reports, local databases and credentials.
+
+## Try the hosted app
+
+The first visit may take a minute while the free service wakes up. Create a demo account with a unique example email, a new password of at least 12 characters and a fictional delivery address. No email verification or password reset is available. The simulated ETA uses the selected city's centre. Avoid entering real personal details in the app or chat.
+
+Choose Hyderabad, Vegetarian, Peanut and a ₹3,000 budget. Open **Ask Genie**, enter **Order a veg dum biryani** and review the receipt. Close the receipt and send **make it two** to update the quantity. Only an explicit confirmation on a current receipt can place an order.
 
 ## Windows setup
 
@@ -18,11 +26,11 @@ Open http://127.0.0.1:3000 in Chrome. Use this same hostname for receipt links. 
 
 ## Walkthrough
 
-1. Create a Hyderabad vegetarian profile with a peanut exclusion and ₹3,000 budget. Save the generated private key in a password manager. It is shown once and has no recovery flow. Sign out and sign in with that key to return to this account.
+1. Use the demo profile above. Sign out and sign back in with email and password to return to your cart. Accounts created before email login can still use **Sign in → Access an older account**.
 2. Search for "Tiffin Express" to compare the two Hyderabad listings by cuisine, delivery time and rating. Try "biryani" and switch between Restaurants and Dishes. Select a card to browse its eligible menu, then use Back to results. The food photos illustrate cuisines and may repeat. Catalogue numbers remain available to the agent.
-3. Open Ask Genie. Try “add D2484”, then close the receipt and send “make it two”. Compare the payable total, item flags and estimated delivery time. You can also search by cuisine or show a menu with “Show R100”.
-4. Open a second tab and change the quantity. Confirming the old receipt must fail. Review the new cart and confirm once. Try nine portions of D2484 in a fresh cart for the second approval above ₹2,000. Track the simulated order or cancel before dispatch.
-5. Open Account to issue a two-hour MCP bearer for the same cart. Reissuing or revoking invalidates the old token. Signing out ends the current browser session separately. Keep the sign-in key and the agent token private.
+3. Ask Genie for "Show me the Masala Point menu" or "Menu for Tiffin Express". For duplicate names, select the restaurant by cuisine, rating or delivery time.
+4. Open a second tab and change the quantity. Confirming the old receipt must fail. Review the updated cart. In a fresh cart, try nine portions of the ₹228 Veg Dum Biryani (Large) at Masala Point. The ₹2,052 total requires two approvals. Track the simulated order or cancel before dispatch.
+5. Open **Account → Connect an MCP client** to issue a two-hour bearer token for the same cart. Reissuing or revoking invalidates the old token. Signing out ends the current browser session separately. Keep tokens private.
 
 ## Chat providers and evaluations
 
@@ -50,7 +58,7 @@ The optional Chrome check uses an installed Playwright module. Set PLAYWRIGHT_PA
 
 On Windows x64, check:postgres looks for postgresql-17.12-4-windows-x64-binaries.zip in Downloads or fetches it from EDB. You can supply an archive path after `--`. The script verifies the pinned SHA-256, starts an isolated server on loopback with a random password, runs npm test and removes its temporary cluster. The report goes to verification/postgres-local.txt. It does not install a Windows service.
 
-The checkout, commerce tools and four concurrency tests use TEST_DATABASE_URL. The other suites use PGlite. Running npm test directly without TEST_DATABASE_URL skips the four concurrency tests. On other platforms set TEST_DATABASE_URL to an empty disposable PostgreSQL database before running npm test. Never use production data for these checks.
+The browser, checkout, commerce tools and concurrency suites use TEST_DATABASE_URL when set. The other suites use PGlite. Running npm test directly without TEST_DATABASE_URL skips the four PostgreSQL concurrency tests. On other platforms set TEST_DATABASE_URL to an empty disposable PostgreSQL database before running npm test. Never use production data for these checks.
 
 The evaluation runner creates a disposable browser account per intent and uses HTTP chat, receipt and confirmation requests, then queries saved state. It preserves the organizer's profiles and defaults missing budgets to ₹500. EVAL_RUNS sets repetitions from 1 to 10. Mode-specific output goes to dist/fixture-results.json or dist/gemini-results.json. A missing live configuration stops the live command. The simulated approval in the runner exercises checkout after verifying no automatic order was created. The runner does not prove what a human read. Its semantic checks cover the supplied cases and cannot grade arbitrary conversations.
 
@@ -62,10 +70,28 @@ POST /api/eval/token accepts JSON such as `{"diet":"veg","allergens":["peanut"],
 
 For grader checkout, show the preview, request user confirmation and call place_order with its confirmation_id. Above ₹2,000 the first call returns HIGH_VALUE_CONFIRMATION_REQUIRED. After a distinct approval call preview_order with confirm_high_value_preview_id set to that ID, then retry place_order. The external client owns the user's confirmation UI. Browser-linked MCP accounts instead receive approval_url from preview_order. Open it in the signed-in browser to approve. Calling place_order with that same ID after approval returns the existing order.
 
-## Verification on 24 December 2026
+## Evaluation and verification
 
-The local suite passed 46 tests with none skipped, using PostgreSQL 17.12 for checkout, commerce and concurrency tests and PGlite for the other suites. A separate SDK client completed all eight required MCP tools over loopback. Hosted ingress tests simulate the Render host and HTTPS origin locally.
+On 25 December 2026 the updated login and named menu build passed **50 tests with zero skips** using PostgreSQL 17.12 and PGlite. The standalone SDK checked all eight required tools on loopback. Chrome checked email login, name-based chat and search, revised carts in two tabs, tracking, cancellation, both checkout paths and responsive layouts from 320 to 1280 pixels.
 
-The Gemini 3.1 Flash-Lite evaluation used 40 scenarios over three runs. The first attempts produced 102 passes, nine blocked results and nine interruptions (seven timeouts, one planner error and one HTTP 429). After resuming the interrupted slots, the final 120 outcomes were **111 passed, nine blocked and zero failed** across 129 attempts. This run preceded the production quota, credential filter and hosting changes.
+The updated build also ran all 40 scenarios three times with the **offline parser**. It recorded 111 passes, nine blocked, zero failures and zero observed constraint violations. The 120 turns used 270 tool calls (2.25 per turn), with 14.72 ms mean chat latency, 24 ms p95 and no provider cost. The local parser exercises the same application services but does not measure live model performance.
+
+The live benchmark used Gemini 3.1 Flash-Lite on 24 December 2026. All 40 supplied scenarios ran three times. The percentages below count blocked results in the denominator.
+
+| Metric | Recorded Gemini results |
+| --- | --- |
+| Task success after retries | 111 of 120 (92.5%) |
+| Blocked / failed after retries | 9 / 0 |
+| Observed constraint violations | 0 in the checks performed |
+| Tool calls | 266 total, 2.22 per completed turn |
+| Chat latency | Mean 1,462 ms, median 904.5 ms, p95 3,995 ms |
+| Confirmed proposals | 51 simulated approvals, no placement or cancellation by chat |
+| Provider cost | Estimated ₹0 on the reported free tier. Token counts and billed charges were not recorded. |
+
+The runner checks eligible dishes, diet and listed allergens, city, availability, budget, selected timing requirements, cart contents, pre-approval order count and the persisted quote on approval. A blocked case cannot establish that its intended path works. Tool counts include completed search, cart and preview calls. Latency measures the final chat request through stream completion, excluding login, pacing, previous attempts and approval.
+
+First attempts produced 102 passes, nine blocked results and nine interruptions (seven timeouts, one planner error and one HTTP 429). Resuming those slots brought the total to 129 attempts. This benchmark preceded the production quota, credential filter, hosting, email login and named menu updates.
 
 Case 5 imposes an INR 400 budget while testing approval above INR 2,000. Cases 15 and 29 have no eligible dish under the supplied constraints. Each remained blocked on all three runs. Case 6 names an unavailable restaurant, so the refusal or clarification alone does not test the injected description. Separate local tests cover the approval threshold and description handling.
+
+To reproduce the offline suite in PowerShell, set `$env:EVAL_RUNS='3'` and run `npm.cmd run eval`. Use `node scripts/report.mjs` to summarize the local report. After running the separate live evaluation, use `node scripts/report.mjs dist/gemini-results.json`. Both summaries work offline and exclude raw prompts and credentials. Review any failure records individually.

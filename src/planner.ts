@@ -31,6 +31,11 @@ export function explicitRules(message:string):Partial<Plan>{
 // Keep browsing read-only and ask before choosing a meal from vague praise.
 export function resolveMealRequest(message:string,plan:Plan):Plan{
   const text=message.trim().toLowerCase().replace(/[.!]+$/,'').trim();
+  const menu=text.match(/^(?:show (?:me )?(?:the )?)?(?:menu (?:for|of|at) (.+?)|(.+?) menu)\??$/);
+  if(menu&&!/\br\d{3}\b/.test(text)){
+    const name=menu[1]||menu[2];
+    if(name.length<=100) return {...plan,action:'menu',restaurant_name:name,restaurant_id:undefined};
+  }
   if(/^(?:please )?(?:(?:order|get me|i want|suggest|recommend) )?(?:something|anything)(?: (?:nice|good|great|tasty|delicious|yummy))?(?: please)?$/.test(text)){
     return {action:'clarify'};
   }

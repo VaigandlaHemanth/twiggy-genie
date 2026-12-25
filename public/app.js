@@ -5,16 +5,19 @@ const label=x=>labels[x]??x[0].toUpperCase()+x.slice(1).replaceAll('_',' ');
 const list=a=>a.map(label).join(', ');
 const errors={
   CHAT_RATE_LIMIT:'Genie has reached its chat limit. Try again later or order from the menu.',
-  INVALID_KEY:'That sign-in key is invalid.',TRY_AGAIN_LATER:'Too many attempts. Try again in a minute.',
+  INVALID_LOGIN:'Could not sign in. Check your details and try again.',
+  ACCOUNT_UNAVAILABLE:'Could not create this account. Try signing in or use another email.',
+  TRY_AGAIN_LATER:'Too many attempts. Try again in a minute.',
+  CHAT_FAILED:'Genie could not finish this request. Check your cart and try again.',
   DIFFERENT_RESTAURANT:'Your cart already has dishes from another restaurant. Remove them before switching.',
   OVER_BUDGET:'That would exceed your budget. Your cart is unchanged.',
   QUANTITY_LIMIT:'You can order up to ten of each dish.',DISH_NOT_ALLOWED:'This dish does not match your saved preferences.',
   EMPTY_CART:'Your cart is empty.',CART_CONFLICT:'Your cart changed. Review it and try again.',
   STALE_PREVIEW:'This receipt expired or changed. Review the cart again before confirming.',
   TOO_LATE_TO_CANCEL:'This order has already been dispatched.',SIGN_IN_REQUIRED:'Your session expired. Sign in again.',
-  INVALID_PROFILE:'Check your preferences and try again.',ETA_EXCEEDED:'The delivery estimate exceeds your time limit.'
+  INVALID_PROFILE:'Check your email, address and preferences. Use at least 12 characters for your password.',ETA_EXCEEDED:'The delivery estimate exceeds your time limit.'
 };
-let profile,latest,timer,noticeTimer,searchNumber=0,activePreview;
+let profile,address,latest,timer,noticeTimer,searchNumber=0,activePreview;
 function el(tag,text,cls){
   const n=document.createElement(tag);
   if(text!==undefined) n.textContent=text;
@@ -67,7 +70,9 @@ function clearReview(){
 $('close').onclick=()=>$('modal').close();
 $('modal').onclose=()=>{if($('modal').open) return;clearTimeout(timer);clearReview();$('body').replaceChildren();};
 function reset(){
-  clearTimeout(timer);profile=latest=undefined;
+  clearTimeout(timer);profile=address=latest=undefined;
+  for(const id of ['join','login','oldLogin']) $(id).reset();
+  $('legacy').open=false;
   if($('modal').open) $('modal').close();
   $('city').textContent='Simulated orders';
   $('shop').hidden=$('account').hidden=$('track').hidden=true;
@@ -76,7 +81,8 @@ function reset(){
   $('search').reset();$('chat').reset();$('sort').value='fast';$('jump').hidden=true;currentResults=[];restaurants=[];dishMatches=[];showDishes(false);chosen='';clearTimeout(debounce);searchNumber++;switchMode(false);
 }
 function tab(login){
-  $('join').hidden=login;$('login').hidden=!login;
+  $('join').hidden=login;$('loginPanel').hidden=!login;
+  $('notice').hidden=true;
   $('joinTab').setAttribute('aria-pressed',String(!login));
   $('loginTab').setAttribute('aria-pressed',String(login));
 }
@@ -87,28 +93,26 @@ for(const name of ['dairy','gluten','soy','peanut','tree_nut','egg','shellfish']
 }
 submit('join',async f=>{
   const allergens=new FormData($('join')).getAll('avoid');
-  const data=await api('signup',{city:f.city,diet:f.diet,budget:Number(f.budget),allergens,
-    ...(f.eta?{max_eta_minutes:Number(f.eta)}:{})});
-  const copy=button('Copy key',async()=>{
-    try{await navigator.clipboard.writeText(data.key);copy.textContent='Copied';}
-    catch{const range=document.createRange();range.selectNodeContents(secret);window.getSelection().removeAllRanges();window.getSelection().addRange(range);copy.textContent='Press Ctrl+C to copy';}
-  });
-  const secret=el('div',data.key,'key');
-  modal('Save your sign-in key',secret,copy,button('I saved my key',async()=>{$('modal').close();await enter(data);},'primary'));
-  $('close').hidden=true;
-  $('modal').oncancel=e=>e.preventDefault();
-  $('modal').addEventListener('close',()=>{$('close').hidden=false;$('modal').oncancel=null;},{once:true});
+  const profile={city:f.city,diet:f.diet,budget:Number(f.budget),allergens,
+    ...(f.eta?{max_eta_minutes:Number(f.eta)}:{})};
+  const data=await api('signup',{email:f.email,password:f.password,address:f.address,profile});
+  await enter(data);
 });
-submit('login',async f=>{
-  await api('login',{key:f.key.trim()});$('login').reset();await enter(await api('me'));
-});
+async function login(credentials){
+  await api('login',credentials);
+  await enter(await api('me'));
+}
+submit('login',login);
+submit('oldLogin',f=>login({key:f.key.trim()}));
 async function enter(me){
+  for(const id of ['join','login','oldLogin']) $(id).reset();
   const health=await (await fetch('/healthz')).json();
   $('mode').textContent=health.mode==='gemini'?'Gemini':'Local test mode';
-  profile=me.profile;latest=me.last_order_id;
+  profile=me.profile;address=me.address;latest=me.last_order_id;
   $('entry').hidden=true;$('shop').hidden=$('account').hidden=false;
   $('track').hidden=!latest;$('city').textContent=profile.city;
   $('summary').replaceChildren(...[
+    ['Deliver to',address||profile.city],
     ['Diet',label(profile.diet)],['Avoiding',list(profile.allergens)||'None'],['Budget',money(profile.budget*100)],
     ['Max ETA',profile.max_eta_minutes?profile.max_eta_minutes+' min':'Any']
   ].map(([key,value])=>row(key,value)));
@@ -117,10 +121,14 @@ async function enter(me){
 }
 $('account').onclick=()=>{
   const output=el('div');
-  modal('Account',el('p',[profile.city,label(profile.diet),money(profile.budget*100)+' budget'].join(' · ')),el('p','An MCP token connects an external client to this cart for two hours. Issuing a new token replaces the previous one. Only this browser flow can approve your order.','note'),
+  const advanced=el('details'),controls=el('div');
+  advanced.append(el('summary','Connect an MCP client'),controls);
+  controls.append(el('p','An MCP token connects an external client to this cart for two hours. Issuing a new token replaces the previous one. Only this browser can approve your order.','note'),
     el('div',location.origin+'/mcp','key'),
     button('Issue MCP token',async()=>{const {token}=await api('agent',{action:'issue'});output.replaceChildren(el('div',token,'key'));}),
-    output,button('Revoke MCP token',async()=>{await api('agent',{action:'revoke'});output.textContent='Token revoked.';}),
+    output,button('Revoke MCP token',async()=>{await api('agent',{action:'revoke'});output.textContent='Token revoked.';}));
+  modal('Account',el('p',[address,profile.city].filter(Boolean).join(', '),'address'),
+    el('p',[label(profile.diet),money(profile.budget*100)+' budget'].join(' · ')),advanced,
     button('Sign out',async()=>{await api('logout',{});reset();tab(true);},'dark'));
 };
 function row(left,right){
@@ -296,21 +304,25 @@ $('search').elements.cuisine.oninput=e=>{
   debounce=setTimeout(()=>run(null,()=>search(term)),220);
 };
 submit('search',f=>search(f.cuisine));
+const progressText={
+  search_restaurants:'Finding matching dishes',get_menu:'Opening the menu',
+  add_to_cart:'Adding to your cart',set_cart_item:'Updating your cart',
+  view_cart:'Checking your cart',preview_order:'Checking your total',track_order:'Checking your order'
+};
 submit('chat',async f=>{
   clearTimeout(debounce);searchNumber++;
 
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(f)});
   if(res.status===429) throw Error('CHAT_RATE_LIMIT');
   if(!res.ok) throw Error('CHAT_FAILED');
-  let buffer='',preview,activity=[];$('trace').textContent='Checking your request…';
+  let buffer='',preview;$('trace').textContent='Checking your request…';
   try{
   for await(const chunk of res.body.pipeThrough(new TextDecoderStream())){
     const events=(buffer+chunk).split('\n\n');buffer=events.pop();
     for(const event of events){
       const data=JSON.parse(event.split('\n').find(x=>x.startsWith('data: ')).slice(6));
       if(data.type==='tool_start'){
-        activity.push(data.tool);
-        $('trace').textContent=activity.join(' → ')+' · ';
+        $('trace').textContent=(progressText[data.tool]||'Checking your request')+'…';
       }
       if(data.type==='tool_result'&&data.tool==='search_restaurants'){
         searchNumber++;
@@ -318,11 +330,11 @@ submit('chat',async f=>{
       }
       if(data.type==='tool_result'&&data.tool==='preview_order'&&data.result.status==='ok') preview=data.result.preview_id;
       if(data.type==='tool_result'&&data.result.restaurant?.is_open) showMenu(data.result);
-      if(data.type==='text_delta') $('trace').textContent=(activity.length?activity.join(' → ')+' · ':'')+data.text;
-      if(data.type==='turn_error') throw Error('CHAT_FAILED');
+      if(data.type==='text_delta') $('trace').textContent=data.text;
+      if(data.type==='turn_error'){$('trace').textContent='';throw Error('CHAT_FAILED');}
       if(data.type==='turn_end'){
         $('chat').reset();
-        if(preview) location.hash='review/'+preview;
+        if(preview) await openReceipt(preview);
       }
     }
   }
@@ -346,7 +358,10 @@ async function cart(){
   }
   if(!data.quote){
     box.append(el('p','Cart needs review. Remove items to meet your latest constraints.'));
-    for(const id of Object.keys(data.items)) box.append(button('Remove '+id,()=>edit('set_cart_item',{dish_id:id,quantity:0})));
+    for(const [i,id] of Object.keys(data.items).entries()){
+      const name=data.item_names?.[id]||'item '+(i+1);
+      box.append(button('Remove '+name,()=>edit('set_cart_item',{dish_id:id,quantity:0})));
+    }
     return;
   }
   const q=data.quote;
@@ -366,7 +381,7 @@ async function cart(){
     box.append(row(desc,controls));
   }
   box.append(row('Total',money(q.total_paise)),button('Review order',async()=>{
-    const result=ok(await tool('preview_order'));location.hash='review/'+result.preview_id;
+    const result=ok(await tool('preview_order'));await openReceipt(result.preview_id);
   },'primary'),el('p','Simulated checkout · No payment','note'));
 }
 function renderReceipt(id,q,second=false){
@@ -382,7 +397,8 @@ function renderReceipt(id,q,second=false){
   checks.append(el('strong','✓ '+label(r.diet)),el('span',r.excluded_allergens.length?'✓ No listed matches for '+list(r.excluded_allergens):'No allergens excluded'),
     el('span','✓ '+money(q.total_paise)+' of '+money(r.budget_paise)+' budget'),
     el('span',r.eta_minutes==null?'ETA unavailable':'Estimated '+r.eta_minutes+' min'+(r.max_eta_minutes?' of '+r.max_eta_minutes+' min':'')+' ('+r.prep_minutes+' prep + '+r.travel_minutes+' travel)'));
-  const confirm=button((second?'Confirm again · ':r.high_value?'Continue · ':'Confirm order · ')+money(q.total_paise),async()=>{
+  checks.append(el('span','Deliver to '+[address,profile.city].filter(Boolean).join(', '),'address'));
+  const confirm=button((second?'Yes, confirm again · ':r.high_value?'Continue · ':'Yes, place order · ')+money(q.total_paise),async()=>{
     const result=await api('confirm',{preview_id:id,confirm_high_value:second});
     if(result.status==='HIGH_VALUE_CONFIRMATION_REQUIRED'){renderReceipt(id,result.quote,true);return;}
     if(result.status==='STALE_PREVIEW'){
@@ -403,6 +419,10 @@ function renderReceipt(id,q,second=false){
 async function route(){
   const id=location.hash.match(/^#review\/([a-f0-9-]{36})$/i)?.[1];
   if(!profile||!id){if(activePreview) $('modal').close();return;}
+  history.replaceState(null,'','/');
+  await openReceipt(id);
+}
+async function openReceipt(id){
   activePreview=id;
   const result=await api('receipt/'+id);
   if(activePreview!==id) return;
@@ -417,7 +437,11 @@ async function track(){
   const {order}=ok(await tool('track_order',{order_id:orderId}));
   if(orderId!==latest) return;
   const status=el('div',label(order.state.toLowerCase()),'checks');
-  const nodes=[status,el('p',displayName(order.quote.restaurant_name,order.quote.restaurant_id)+' · '+money(order.quote.total_paise)),el('p','Simulated order '+order.order_id,'note')];
+  // Only a display reference. Tracking and cancellation still use the full owner-scoped ID.
+  const reference=order.order_id.slice(0,8).toUpperCase();
+  const nodes=[status,el('p',displayName(order.quote.restaurant_name,order.quote.restaurant_id)+' · '+money(order.quote.total_paise)),
+    el('p',order.quote.lines.map(l=>l.quantity+' × '+l.name).join(', '),'note'),
+    el('p','Simulated order #'+reference,'note')];
   if(order.can_cancel) nodes.push(button('Cancel order',async()=>{
     if(!window.confirm('Cancel this simulated order?')) return;
     const result=await tool('cancel_order',{order_id:orderId});await track();ok(result);

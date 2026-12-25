@@ -19,6 +19,12 @@
 <div class="tabs"><button id="joinTab" aria-pressed="true">Create account</button><button id="loginTab" aria-pressed="false">Sign in</button></div>
 <form id="join">
 <h2>Set your preferences</h2>
+<p class="note">Use a demo email, a unique password and a fictional address. No emails or deliveries are sent.</p>
+<div class="split credentials">
+<label>Email<input type="email" name="email" required autocomplete="username" maxlength="254" placeholder="you@example.com"></label>
+<label>Password<input type="password" name="password" required autocomplete="new-password" minlength="12" maxlength="128" placeholder="12+ characters"></label>
+</div>
+<label>Delivery address<input name="address" minlength="3" maxlength="120" autocomplete="off" required value="12 Garden Road" placeholder="Street and locality"></label>
 <div class="split">
 <label>City<select name="city"><option>Hyderabad</option><option>Bengaluru</option><option>Chennai</option><option>Delhi</option><option>Mumbai</option><option>Pune</option></select></label>
 <label>Diet<select name="diet"><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">No restriction</option></select></label>
@@ -29,7 +35,17 @@
 <p class="note">Based on menu listings. Cross-contact is unknown.</p>
 <button class="primary">Create account &amp; browse</button>
 </form>
-<form id="login" hidden><h2>Welcome back</h2><label>Sign-in key<input name="key" type="password" required autocomplete="current-password" placeholder="Paste your saved key"></label><button class="primary">Sign in</button></form>
+<div id="loginPanel" hidden>
+<form id="login">
+<h2>Welcome back</h2>
+<label>Email<input type="email" name="email" required autocomplete="username" maxlength="254" placeholder="you@example.com"></label>
+<label>Password<input type="password" name="password" required autocomplete="current-password" maxlength="128"></label>
+<button class="primary">Sign in</button>
+</form>
+<details id="legacy"><summary>Access an older account</summary>
+<form id="oldLogin"><label>Saved sign-in key<input name="key" type="password" required autocomplete="off"></label><button>Use saved key</button></form>
+</details>
+</div>
 </div>
 </section>
 <section id="shop" hidden>

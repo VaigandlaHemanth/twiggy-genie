@@ -1,4 +1,5 @@
 import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {copyFile,readFile} from 'node:fs/promises';
 import {checkpoint,pendingCases,readInputs,schedule,sendToGemini} from './eval-progress.mjs';
@@ -79,7 +80,8 @@ async function evaluate(x,record){
   let cookie='';
   const post=(path,body)=>fetch(root+path,{method:'POST',headers:{'content-type':'application/json',origin:root,cookie},body:JSON.stringify(body)});
   try{
-    const signup=await post('/api/browser/signup',profile);
+    const signup=await post('/api/browser/signup',{profile,email:randomUUID()+'@example.test',
+      password:randomUUID(),address:'12 Demo Road'});
     assert.equal(signup.status,201);
     cookie=signup.headers.get('set-cookie').split(';')[0];
     const [{user_id}]=await db.query('SELECT user_id FROM browser_sessions WHERE digest=$1',[digest(cookie.split('=')[1])]);
