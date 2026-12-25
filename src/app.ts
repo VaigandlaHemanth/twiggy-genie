@@ -9,20 +9,24 @@ import {fixture,type Planner} from './planner.js';
 import {defaultChatLimits,defaultTokenLimits,reserveChatSlot,reserveTokenSlot,type ChatLimits,type TokenLimits} from './token-limits.js';
 import {serveMcp} from './mcp.js';
 import {browserActor,browserRoutes} from './browser.js';
+import {requestOrigin} from './hosting.js';
 const chatInput=z.object({message:z.string().trim().min(1).max(500)}).strict();
 
 export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Planner=fixture,
-  chatLimits:ChatLimits|undefined=process.env.NODE_ENV==='production'?defaultChatLimits:undefined) {
+  chatLimits:ChatLimits|undefined=process.env.NODE_ENV==='production'?defaultChatLimits:undefined,
+  publicOrigin?:string) {
   for(const n of [limits.seconds,limits.perSource,limits.total,...(chatLimits?[chatLimits.perAccount,chatLimits.perMinute,chatLimits.perDay]:[])]){
     if(!Number.isSafeInteger(n)||n<1) throw new Error('Invalid request limit');
   }
   const app=express();
+  app.locals.publicOrigin=publicOrigin;
+  const publicHost=publicOrigin?new URL(publicOrigin).host:null;
   app.disable('x-powered-by');
   const json=express.json({limit:'16kb'});
   app.use((req,res,next)=>{
     res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
-    if(!['127.0.0.1','localhost','[::1]'].includes(req.hostname)){
+    if(publicHost ? req.get('host')?.toLowerCase()!==publicHost : !['127.0.0.1','localhost','[::1]'].includes(req.hostname)){
       res.status(403).json({error:'HOST_DENIED'});
       return;
     }
@@ -74,7 +78,7 @@ export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Plan
     res.status(result.status==='ok'?200:409).json(result);
   });
   app.post('/api/chat',json,async(req,res)=>{
-    const browser=!req.get('authorization') && req.get('origin')===req.protocol+'://'+req.get('host');
+    const browser=!req.get('authorization') && req.get('origin')===requestOrigin(req);
     const actor=browser?await browserActor(db,req):await actorFor(req,res);
     if(!actor&&browser) res.status(401).json({error:'SIGN_IN_REQUIRED'});
     if(!actor) return;

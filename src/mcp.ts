@@ -4,6 +4,7 @@ import type {Request,Response} from 'express';
 import type {Actor} from './auth.js';
 import type {Db} from './db.js';
 import {commerceTools,menuTool} from './tools.js';
+import {requestOrigin} from './hosting.js';
 
 export async function serveMcp(db:Db,actor:Actor,req:Request,res:Response){
   const handler=createMcpHandler(()=>{
@@ -21,7 +22,7 @@ export async function serveMcp(db:Db,actor:Actor,req:Request,res:Response){
     },async(input:unknown)=>{
       const result=tool.outputSchema.parse(await tool.run(db,actor,input));
       if(actor.scope==='interactive' && tool.name==='preview_order' && result.status==='ok' && result.preview_id){
-        result.approval_url=req.protocol+'://'+req.get('host')+'/#review/'+result.preview_id;
+        result.approval_url=requestOrigin(req)+'/#review/'+result.preview_id;
       }
       return {structuredContent:result,content:[{type:'text',text:JSON.stringify(result)}]};
     });

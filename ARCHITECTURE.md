@@ -4,7 +4,7 @@ Express serves a small static browser client, server-sent chat events and a stat
 
 ## Accounts
 
-A browser account gets a generated 256-bit random sign-in key. Only its SHA-256 digest is retained. This is a private demo credential with no email verification, recovery or managed identity service. A separate random session cookie is HttpOnly, SameSite Strict and expires after eight hours. Browser POSTs require JSON and matching Origin. The app uses Secure cookies in production. The local demo has no trusted proxy configuration. Agent credentials are independently rotated and expire in two hours. Public grader tokens have their own account scope and quota. The legacy approval bearer exists only for internal fixtures.
+A browser account gets a generated 256-bit random sign-in key. Only its SHA-256 digest is retained. This is a private demo credential with no email verification, recovery or managed identity service. A separate random session cookie is HttpOnly, SameSite Strict and expires after eight hours. Browser POSTs require JSON and matching Origin. The app uses Secure cookies in production. Local mode binds to loopback. Hosted mode pins the HTTPS origin to the Render hostname for browser writes and receipt links. It ignores forwarded host and protocol headers. Agent credentials are independently rotated and expire in two hours. Public grader tokens have their own account scope and quota. The legacy approval bearer exists only for internal fixtures.
 
 ## Conversation
 
@@ -22,4 +22,4 @@ Orders progress by database timestamps at 0, 10, 25, 60 and 120 seconds. Cancell
 
 ## Verification limits
 
-Fixture tests, simulated transport checks and live provider evaluations are distinct. With no live key, the provider adapter is exercised with injected responses only. The separate SDK process exercises loopback HTTP. Public network access, proxy handling, full OAuth and hosted identity have not been verified.
+Fixture tests, simulated transport checks and live provider evaluations are distinct. With no live key, the provider adapter is exercised with injected responses only. The separate SDK process exercises loopback HTTP. The local ingress tests simulate an HTTPS origin. A deployed instance still needs end-to-end checks through the hosting proxy. The demo uses its own private sign-in keys and scoped tokens.

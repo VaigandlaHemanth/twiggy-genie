@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build && node scripts/prepare-catalogue.mjs
+    startCommand: node dist/src/main.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TWIGGY_HOSTED
+        value: "1"
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: TWIGGY_DATA_DIR
+        value: dist/catalogue
+      - key: DATABASE_URL
+        sync: false
+      - key: TWIGGY_DATA_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

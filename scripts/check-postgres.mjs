@@ -2,7 +2,7 @@
 import {randomBytes,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {createServer} from 'node:net';
-import {createReadStream,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {createReadStream,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {homedir,tmpdir} from 'node:os';
 import pg from 'pg';
@@ -79,6 +79,7 @@ try{
     timeout:300000,env:{...env,TEST_DATABASE_URL:base+'twiggy_verify',NO_COLOR:'1'}});
   if(result.error) throw result.error;
   const output=(result.stdout+result.stderr).replaceAll(password,'[redacted]');
+  mkdirSync('verification',{recursive:true});
   const report=join('verification','postgres-local.txt');
   writeFileSync(report,title+'\n'+output);
   console.log(output);

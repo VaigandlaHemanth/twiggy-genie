@@ -6,6 +6,7 @@ import {browserProfile} from './catalogue.js';
 import {approveInput,confirmCheckout,showPreview} from './commerce.js';
 import type {Db} from './db.js';
 import {commerceTools,menuTool} from './tools.js';
+import {requestOrigin} from './hosting.js';
 
 const secret=()=>randomBytes(32).toString('base64url');
 const keySchema=z.object({key:z.string().regex(/^[a-zA-Z0-9_-]{43}$/)}).strict();
@@ -33,7 +34,7 @@ async function signIn(db:Db,id:string,res:Response){
 export function browserRoutes(db:Db){
   const router=express.Router();
   router.use((req,res,next)=>{
-    if(req.method!=='GET' && (req.get('origin')!==req.protocol+'://'+req.get('host') || !req.is('application/json'))){
+    if(req.method!=='GET' && (req.get('origin')!==requestOrigin(req) || !req.is('application/json'))){
       res.status(403).json({error:'ORIGIN_DENIED'});return;
     }
     next();

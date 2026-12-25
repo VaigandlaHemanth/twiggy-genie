@@ -1,0 +1,31 @@
+# Deploy Twiggy Genie on Render with Neon
+
+Use one web service and a dedicated PostgreSQL database. Keep secrets, catalogue files and local reports outside Git. The browser and MCP endpoint share the web service.
+
+## Setup
+
+1. Create an empty Neon database and a role that can create tables and indexes. Use a region near Singapore. Copy the direct PostgreSQL connection string into the private Render configuration.
+2. In Render, create a Blueprint from the reviewed repository on the main branch. Review [render.yaml](render.yaml) before applying. It selects one free Node 22 service in Singapore, manual deploys and a health check at /healthz.
+3. Enter the three private values below in Render. Keep them out of build commands, screenshots and source files. Check the service plan before creating resources.
+4. The build installs locked dependencies, compiles TypeScript and downloads the authorized archive. It checks the pinned SHA-256 before extracting only the restaurant and dish tables into dist/catalogue. The build needs unzip on Linux. A missing archive, unexpected checksum or incorrect table count stops the build.
+5. At startup, the server migrates the database and upserts the catalogue. It binds to the platform port and uses the HTTPS origin from RENDER_EXTERNAL_HOSTNAME. It requires a Neon hostname and sets sslmode=verify-full. Local development stays on loopback by default.
+
+| Private Render variable | Value |
+| --- | --- |
+| DATABASE_URL | Dedicated Neon PostgreSQL connection string with credentials |
+| TWIGGY_DATA_URL | Direct, authorized HTTPS link to the v1 ZIP, without redirects |
+| GEMINI_API_KEY | Server-side Gemini key with access to the configured model |
+
+## Verify the service
+
+- Open /healthz on the assigned HTTPS domain. Expect status ok and mode gemini. This checks database connectivity and planner selection. A live provider request is a separate check that consumes quota.
+- Sign up with a simulated profile. Check the secure session cookie, sign out and sign back in. Test an ordinary cart update and a stale receipt across two tabs. Verify that an order over INR 2,000 requires a second approval.
+- From a checkout with dependencies installed, run node scripts/mcp-check.mjs https://YOUR-SERVICE.onrender.com with the actual service URL. This creates a disposable grader account, places a simulated order and cancels it.
+- Issue a browser-linked token, check the approval link on the same HTTPS domain, revoke it and check that the token stops working. Configure MCP_ALLOWED_ORIGINS only for specific browser clients that need it.
+- Check persistence across a restart and allow time for cold starts on the free service. Recheck the live URL before sharing it. Suspend the service if the checks reveal an access or data isolation issue.
+
+## Limits
+
+Production Gemini chat allows four requests per account per minute, ten per minute across the service and 300 per UTC day. Fixed windows can allow boundary bursts. Failed requests can consume reservations. Provider quotas also apply and the counters cannot guarantee a billing ceiling. The evaluation launcher runs separately. Grader chat uses the local parser.
+
+Signup and grader token throttling use the socket address. A proxy may group users under one limit. Login throttling is process-local. Plan a separate migration step and shared throttling before running multiple replicas. Use only simulated profiles and orders.
