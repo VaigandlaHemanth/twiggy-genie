@@ -1,13 +1,14 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Twiggy Genie · Food ordering demo</title>
 <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
 </head>
 <body>
 <header><div class="bar"><a class="logo" href="/"><span class="mark" aria-hidden="true">✦</span>Twiggy <em>Genie</em></a>
-<nav><span id="city">Simulated orders</span><button id="track" hidden>Latest order</button><button id="account" hidden>Account</button></nav></div></header>
+<button id="location" hidden><span><small>Deliver to</small><strong id="city"></strong></span></button>
+<nav><span id="demoLabel">Demo</span><button id="track" aria-label="Latest order" title="Latest order" hidden><span>Latest order</span></button><button id="account" aria-label="Account" title="Account" hidden><span>Account</span></button></nav></div></header>
 <main>
 <section id="entry" hidden>
 <div class="poster">
@@ -76,7 +77,7 @@
 </section>
 <aside id="sidebar"><div class="cartPanel"><div class="cartTitle"><h2>Your cart</h2><span id="count">0 items</span></div><div id="cart"></div></div>
 <section class="preferences"><h3>Your preferences</h3><div id="summary"></div><button id="editProfile">Edit preferences</button></section></aside>
-<a class="jump" href="#sidebar" hidden id="jump">View cart</a>
+<div id="dock"><button class="jump" hidden id="jump">View cart</button><button id="menuIndex" hidden>Menu</button></div>
 </div>
 </section>
 </main>

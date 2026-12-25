@@ -56,9 +56,13 @@ async function snapshot(tx:Db,group:Draft,people:Member[],user:string){
   const all=combined(people);
   const rows=await tx.query<{id:string;name:string;unit:number}>(`SELECT id,body->>'name' AS name,
     (body->>'price')::integer*100 AS unit FROM dishes WHERE id=ANY($1::text[]) ORDER BY id`,[Object.keys(all)]);
-  return {id:group.id,version:group.version,host:group.host===user,count:people.length,
-    restaurant:menu.restaurant?.name,restaurant_id:group.restaurant_id,
-    menu:menu.restaurant?.is_open?menu.dishes:[],
+  const myBudget=Math.round(people.find(m=>m.user_id===user)!.profile.budget*100);
+  const mySubtotal=rows.reduce((sum,r)=>sum+r.unit*(mine[r.id]??0),0);
+  const room=Math.min(myBudget-mySubtotal,Math.round(profile.budget*100)-(typeof quote==='string'?0:quote.total_paise));
+  const available=menu.restaurant?.is_open?menu.dishes.filter(d=>d.price_paise<=room&&(all[d.id]??0)<10):[];
+  return {id:group.id,can_leave:group.host!==user,version:group.version,host:group.host===user,count:people.length,
+    restaurant:menu.restaurant?.name,restaurant_id:group.restaurant_id,cuisine:menu.restaurant?.cuisine,
+    menu:available,
     lines:rows.map(r=>({...r,quantity:all[r.id],mine:mine[r.id]??0})),
     conflict:typeof quote==='string'&&quote!=='EMPTY_CART',
     total_paise:typeof quote==='string'?0:quote.total_paise};
@@ -111,7 +115,9 @@ async function checkout(tx:Db,group:Draft,people:Member[],body:unknown,review:bo
 export function groupRoutes(db:Db){
   const router=express.Router();
   router.get('/',async(_req,res)=>{
-    const rows=await db.query(`SELECT g.id,g.host=$1 AS host,r.body->>'name' AS restaurant,g.restaurant_id
+    const rows=await db.query(`SELECT g.id,g.host=$1 AS host,r.body->>'name' AS restaurant,g.restaurant_id,
+      r.body->>'cuisine' AS cuisine,g.expires_at,
+      (SELECT count(*)::int FROM group_members p WHERE p.group_id=g.id) AS members
       FROM group_members m JOIN group_drafts g ON g.id=m.group_id JOIN restaurants r ON r.id=g.restaurant_id
       WHERE m.user_id=$1 AND NOT g.closed AND g.expires_at>now() ORDER BY g.expires_at DESC LIMIT 20`,[res.locals.actor.id]);
     res.json({groups:rows});
@@ -142,6 +148,10 @@ export function groupRoutes(db:Db){
       if(people.some(m=>m.user_id===actor.id)) return {id:g.id};
       if(people.length>=10 || actor.profile.city!==restrictions(g,people).city) return failure('GROUP_CONFLICT');
       const joined=[...people,{user_id:actor.id,profile:actor.profile,profile_version:actor.profile_version!,items:{}}];
+      const sharedMenu=await getMenu(tx,restrictions(g,joined),{restaurant_id:g.restaurant_id});
+      if(!sharedMenu.restaurant?.is_open||!sharedMenu.dishes.some(d=>d.price_paise<=Math.round(actor.profile.budget*100))){
+        return failure('NO_GROUP_MENU');
+      }
       const quote=await quoteFor(tx,g,joined);
       if(typeof quote==='string'&&quote!=='EMPTY_CART') return failure('GROUP_CONFLICT');
       await tx.query('INSERT INTO group_members(group_id,user_id) VALUES($1,$2)',[g.id,actor.id]);
@@ -187,6 +197,13 @@ export function groupRoutes(db:Db){
           [JSON.stringify(m.items),id,actor.id]);
         await bump(tx,g);
         return snapshot(tx,g,people,actor.id);
+      }
+      if(!host&&action==='leave'){
+        const requested=version.safeParse(req.body);
+        if(!requested.success||requested.data.version!==g.version) return failure('CART_CONFLICT');
+        await tx.query('DELETE FROM group_members WHERE group_id=$1 AND user_id=$2',[g.id,actor.id]);
+        await bump(tx,g);
+        return {status:'ok'};
       }
       if(!host) return failure();
       if(action==='confirm') return checkout(tx,g,people,req.body,false);

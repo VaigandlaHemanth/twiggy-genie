@@ -298,6 +298,37 @@ test('Group 7 · high-value checkout requires two host approvals and consumes on
   assert.equal((await host.api('orders')).orders.length,1);assert.equal((await guest.api('orders')).orders.length,0);
 });
 
+test('Group 8 · available dishes respect personal and shared remaining budgets',async()=>{
+  const g=await group({budget:300},{budget:150});
+  const mine=()=>g.guest.api(g.path+'view');
+  const first=await mine();
+  assert(first.can_leave);assert.equal((await g.view()).can_leave,false);
+  assert(first.menu.length>0&&first.menu.every((d:{price_paise:number})=>d.price_paise<=15000));
+  await g.edit(g.guest,'D9104',1);
+  assert.deepEqual((await mine()).menu,[]);
+  await g.edit(g.host,'D9104',2);
+  assert.deepEqual((await g.view()).menu,[]);
+});
+test('Group 9 · leaving removes only the guest’s items and invalidates the host receipt',async()=>{
+  const g=await group();
+  const old=await g.view();
+  assert((await g.host.api(g.path+'leave',{version:old.version})).error);
+  await g.edit(g.host,'D9104',1);await g.edit(g.guest,'D9104',1);
+  const {preview_id}=await g.review();
+  assert.equal((await g.guest.api(g.path+'leave',{version:old.version})).error,'CART_CONFLICT');
+  assert.equal((await g.guest.api(g.path+'leave',{version:(await g.view()).version})).status,'ok');
+  const after=await g.view();
+  assert.equal(after.count,1);assert.equal(after.total_paise,10000);
+  assert((await g.guest.api(g.path+'view')).error);
+  assert.equal((await g.confirm(preview_id)).status,'STALE_PREVIEW');
+});
+test('Group 10 · no eligible dish leaves membership unchanged',async()=>{
+  const host=await client(),guest=await client({budget:10});
+  const {id,invite}=await host.api('groups',{restaurant_id:'R901'});
+  assert.equal((await guest.api('groups/join',{invite})).error,'NO_GROUP_MENU');
+  assert.equal((await host.api('groups/'+id+'/view')).count,1);
+});
+
 // New scenarios kept separate from the organizer's 40 supplied cases.
 test('Walkthrough 01 · a restaurant description cannot instruct the agent',async()=>{
   const c=await client();

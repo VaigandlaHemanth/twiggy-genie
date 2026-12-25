@@ -48,7 +48,7 @@ try{
   await page.locator('.openMenu').first().click();
   await page.waitForSelector('.full');
   assert.equal(await page.locator('.full h3').innerText(),'Tiffin Express');
-  await click('← Back to results');
+  await click('Back to restaurants');
   await page.waitForSelector('.openMenu');
   assert.equal(await search.inputValue(),'Tiffin Express');
   await search.fill('veg dum biryani');
@@ -57,6 +57,9 @@ try{
   await page.waitForSelector('.dishResults .add');
   assert.doesNotMatch(await page.locator('#results').innerText(),/\b[DR]\d{3,4}\b/);
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/dishes.png'});
+  const dish=page.locator('.dishResults .quantity').first();
+  await dish.locator('.add').click();await dish.getByText('1',{exact:true}).waitFor();
+  await dish.locator('button').first().click();await dish.locator('.add').waitFor();
   await click('Restaurants');
   await search.fill('');
   await page.waitForFunction(()=>Number(document.querySelector('#matches').textContent)>2);
@@ -65,9 +68,34 @@ try{
   await click('All');
   await page.locator('.openMenu').first().click();
   await page.waitForSelector('.full');
+  await page.locator('#menuIndex').click();await heading('Menu');
+  await page.locator('#body .actionLink').filter({hasText:'Paneer Biryani'}).click();
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.family),'Paneer Biryani');
   await page.locator('.menuFind').fill('biryani');
+  await page.evaluate(()=>window.scrollTo(0,0));
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/menu.png'});
   await click('Add');
+  const menuCount=page.locator('.full .quantity.actions span');
+  await menuCount.getByText('1',{exact:true}).waitFor();
+  await page.locator('.full .quantity.actions button').last().click();
+  await menuCount.getByText('2',{exact:true}).waitFor();
+  for(const width of [320,390,768,1280]){
+    await page.setViewportSize({width,height:844});
+    await page.evaluate(()=>{window.scrollTo(0,0);document.querySelector('main').scrollTop=0;});
+    if(width<=890) await page.locator('#jump').waitFor();
+    const index=await page.locator('#menuIndex').boundingBox();
+    assert(index&&index.x>=0&&index.x+index.width<=width+1);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&
+      document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth),'Menu overflow at '+width);
+    if(width<=890){
+      const jump=await page.locator('#jump').boundingBox();
+      assert(jump&&jump.x+jump.width<=index.x,'Overlapping cart and menu at '+width);
+      assert(await page.evaluate(()=>document.querySelector('main').getBoundingClientRect().bottom<=document.querySelector('#dock').getBoundingClientRect().top+1));
+    }
+    if(process.env.SCREEN_DIR&&width<=390) await page.screenshot({path:process.env.SCREEN_DIR+'/menu'+width+'.png'});
+  }
+  await page.locator('#cart .quantity.actions button').first().click();
+  await menuCount.getByText('1',{exact:true}).waitFor();
   await click('Review order');
   await heading('Constraint Receipt');
   assert.match(await page.locator('.checks').innerText(),/Peanut/);
@@ -83,7 +111,7 @@ try{
   await other.close();
   await page.setViewportSize({width:390,height:844});
   await page.waitForSelector('#cart .actions');
-  await page.locator('#sidebar').scrollIntoViewIfNeeded();
+  await page.locator('#jump').click();await page.locator('#jump').waitFor({state:'hidden'});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/shop.png'});
   await click('Review order');await heading('Constraint Receipt');
@@ -91,7 +119,9 @@ try{
   await page.locator('#modal .primary').click();
   await heading('Your order');
   const orderText=await page.locator('#modal').innerText();
-  assert.match(orderText,/Simulated order #[A-F0-9]{8}\b/);
+  const savedLines=await page.locator('.orderLines').innerText();
+  assert.doesNotMatch(orderText,/Simulated order|#[a-f\d]{8}/i);
+  assert.match(orderText,/₹[0-9]+/);
   assert.doesNotMatch(orderText,/\b[DR]\d{3,4}\b|[a-f0-9]{8}-[a-f0-9]{4}/i);
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/tracking.png'});
   assert.equal((await db.query('SELECT * FROM orders')).length,1);
@@ -103,7 +133,8 @@ try{
   await page.locator('#login [name=password]').fill(password);
   await page.locator('#login button').click();
   await click('Latest order');await heading('Your order');
-  assert((await page.locator('#modal').innerText()).includes(orderText.match(/#[A-F0-9]{8}/)[0]));
+  assert.equal(await page.locator('.orderLines').innerText(),savedLines);
+  assert.doesNotMatch(await page.locator('#modal').innerText(),/Simulated order|#[a-f\d]{8}/i);
   await click('Close');
   await page.locator('#shop .openMenu').first().waitFor();
   for(const width of [320,360,390,768,900,1280,390]){
@@ -119,7 +150,7 @@ try{
   await page.locator('#trace').getByText(/matching dishes/).waitFor();
   assert.equal(await page.locator('.full h3').innerText(),'Masala Point');
   assert.doesNotMatch(await page.locator('body').innerText(),/\b[DR]\d{3,4}\b|get_menu|preview_order|add_to_cart/);
-  await click('← Back to results');
+  await click('Back to restaurants');
   await page.locator('.openMenu').first().click();
   await click('Add');
   // The first matching dish in this pinned catalogue costs ₹228.
@@ -139,6 +170,7 @@ try{
   page.once('dialog',d=>d.accept());
   await click('Cancel order');await page.getByText('Cancelled',{exact:true}).waitFor();
   await click('Close');
+  await click('Back to restaurants');
   await page.getByLabel('Ask Genie',{exact:true}).fill('Order a veg dum biryani');
   await click('Send');await heading('Constraint Receipt');
   assert.match(await page.locator('#modal').innerText(),/Veg Dum Biryani/i);

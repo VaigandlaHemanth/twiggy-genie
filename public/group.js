@@ -1,78 +1,208 @@
-export function groupControls({$,api,el,row,modal,button,run,money,displayName,renderReceipt}){
-  let active,interval,generation=0,link;
+import {icon,counter} from './controls.js';
+
+export function groupControls({$,api,el,row,modal,button,run,money,restaurants,currentMenu,preferences,displayName,renderReceipt}){
+  let active,interval,generation=0,link,busy=false;
+  const dialog=$('modal');
   function stop(){
-    generation++;
-    active=null;link=null;clearInterval(interval);
+    generation++;active=null;link=null;busy=false;clearInterval(interval);
   }
-  function invite(token){return location.origin+'/#group/'+token;}
-  function render(data){
-    active=data;
-    const title=displayName(data.restaurant,data.restaurant_id);
-    const top=el('div',undefined,'checks');
-    top.append(el('strong',title),el('span',(data.host?'Host':'Member')+' · '+data.count+' joined · Shared cart only'));
-    const lines=el('section'),controls=el('div',undefined,'stack');
-    const path='groups/'+data.id+'/';
-    const v={version:data.version};
-    const edit=async(id,n)=>{
-      const result=await api(path+'edit',{...v,dish_id:id,quantity:n});
-      if(active?.id===data.id) render(result);
+  function action(name,glyph,fn){
+    const b=button(name,fn,'actionLink');
+    b.prepend(icon(glyph));b.append(icon('next'));
+    return b;
+  }
+  function joinForm(){
+    const input=el('input');
+    input.type='url';input.placeholder='Paste a Twiggy invitation link';input.autocomplete='off';
+    input.setAttribute('aria-label','Invitation link');
+    const join=button('Join group',async()=>{
+      let url;
+      try{url=new URL(input.value.trim());}catch{throw Error('BAD_INVITE');}
+      const token=url.hash.match(/^#group\/([\w-]{43})$/)?.[1];
+      if(!token||url.origin!==location.origin||url.pathname!=='/') throw Error('BAD_INVITE');
+      await accept(token);
+    },'primary');
+    input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();join.click();}};
+    modal('Join with a link',el('p','Join a shared cart in your city. Members can see the dishes and shared total.','note'),
+      input,join,button('Back to group orders',hub,'textAction'));
+    input.focus();
+  }
+  async function hub(){
+    stop();
+    const token=generation;
+    const {groups}=await api('groups');
+    if(token!==generation) return;
+    const controls=el('section',undefined,'groupHub');
+    const start=button('Start group order',chooseRestaurant,'primary');
+    start.prepend(icon('plus'));
+    controls.append(el('strong','One restaurant, one shared cart'),
+      el('p','Invite friends to add their dishes. Only the host can place the order.','note'),start,
+      action('Join with a link','link',joinForm));
+    const nodes=[controls];
+    if(groups.length){
+      const entries=el('section',undefined,'profileLinks');
+      for(const g of groups){
+        const name=el('span',displayName(g.restaurant,g.restaurant_id));
+        const detail=[g.cuisine,g.host?'Host':'Member',g.members?g.members+' joined':'',
+          g.expires_at?'Until '+new Date(g.expires_at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):''];
+        name.append(el('small',detail.filter(Boolean).join(' · ')));
+        const resume=button('',()=>open(g.id),'actionLink');
+        resume.append(icon('group'),name,icon('next'));entries.append(resume);
+      }
+      nodes.push(el('h3','Active groups'),entries);
+    }
+    modal('Group orders',...nodes);
+  }
+  function chooseRestaurant(){
+    const query=el('input');query.type='search';query.placeholder='Search restaurants or cuisines';
+    query.setAttribute('aria-label','Find a group restaurant');
+    const pick=el('div',undefined,'profileLinks restaurantPicker');
+    const options=[...restaurants()].sort((a,b)=>Number(b.id===currentMenu()?.id)-Number(a.id===currentMenu()?.id));
+    const fill=()=>{
+      const term=query.value.trim().toLowerCase();
+      const shown=options.filter(r=>[displayName(r.name,r.id),r.cuisine].some(x=>x.toLowerCase().includes(term)));
+      pick.replaceChildren();
+      for(const r of shown){
+        const item=button('',()=>create(r.id),'actionLink');
+        const title=el('span',displayName(r.name,r.id));
+        title.append(el('small',r.cuisine+' · '+r.dishes[0].eta_minutes+' min · ★ '+r.rating.toFixed(1)));
+        item.append(title,icon('next'));pick.append(item);
+      }
+      if(!shown.length) pick.append(el('p',options.length?'No matches. Try another name or cuisine.':'No restaurants meet your current preferences.','note'));
+      if(!options.length) pick.append(button('Edit preferences',preferences));
     };
+    query.oninput=fill;fill();
+    modal('Choose a restaurant',query,pick,button('Back to group orders',hub,'textAction'));
+  }
+  async function create(restaurant_id){
+    if(busy) return;
+    const token=generation;busy=true;
+    try{
+      const result=await api('groups',{restaurant_id});
+      if(token===generation) await open(result.id,result.invite);
+    }finally{busy=false;}
+  }
+  async function accept(invite){
+    const token=generation;
+    const result=await api('groups/join',{invite});
+    if(token===generation) await open(result.id);
+  }
+  function sharing(data,rotate){
+    const sharing=el('section',undefined,'sharing');
+    if(link){
+      const share=el('input');share.readOnly=true;share.value=link;share.setAttribute('aria-label','Invitation link');
+      share.onfocus=()=>share.select();
+      const copy=button('Copy link',async()=>{
+        try{await navigator.clipboard.writeText(share.value);copy.textContent='Copied';}
+        catch{share.focus();share.select();copy.textContent='Select & copy';}
+      },'dark');
+      sharing.append(row(share,copy));
+      if(['localhost','127.0.0.1'].includes(location.hostname)){
+        sharing.append(el('p','Local demo · Open this link in a private window on this computer and sign in with a second account.','note'));
+      }
+    }
+    sharing.append(button(link?'Replace invite link':'Get new invite link',rotate,'textAction'),
+      el('p','The group lasts two hours. Replacing a link keeps current members and disables the old link.','note'));
+    return sharing;
+  }
+  function render(data){
+    const previous=active?.id===data.id?$('groupDish')?.value:null;
+    active=data;
+    const path='groups/'+data.id+'/',version={version:data.version};
+    const top=el('div',undefined,'checks');
+    top.append(el('strong',displayName(data.restaurant,data.restaurant_id)),
+      el('span',[data.cuisine,data.host?'Host':'Member',data.count+' joined'].filter(Boolean).join(' · ')));
+    const lines=el('section',undefined,'groupLines'),controls=el('div',undefined,'stack');
+    const edit=(id,n)=>mutate(data,async()=>{
+      const result=await api(path+'edit',{...version,dish_id:id,quantity:n});
+      if(active===data) render(result);
+    });
+    const available=new Set(data.menu.map(d=>d.id));
     for(const item of data.lines){
       const desc=el('div',item.quantity+' × '+item.name);
-      desc.append(el('div','Yours · '+item.mine,'note'));
-      const actions=el('div',undefined,'actions');
-      if(item.mine) actions.append(button('−',()=>edit(item.id,item.mine-1)));
-      actions.append(el('span',money(item.unit*item.quantity)));
+      const share=!item.mine?'Added by others':item.mine===item.quantity?'Yours':item.mine+' of '+item.quantity+' yours';
+      desc.append(el('div',money(item.unit*item.quantity)+' · '+share,'note'));
+      const actions=item.mine?counter(button,item.name,item.mine,delta=>edit(item.id,item.mine+delta),
+        {max:available.has(item.id)?10:item.mine}):el('span','');
       lines.append(row(desc,actions));
     }
-    if(!data.lines.length) lines.append(el('p','Pick a dish to get started.','note'));
-    else if(data.conflict) lines.append(el('p','Preferences or availability changed. Remove incompatible items to continue.','note'));
-    else lines.append(row(el('strong','Shared total'),el('strong',money(data.total_paise))));
-    const select=el('select');select.setAttribute('aria-label','Choose a group dish');
-    for(const dish of data.menu){
-      const option=el('option',dish.name+' · '+money(dish.price_paise));option.value=dish.id;
-      select.append(option);
-    }
-    if(select.options.length){
+    if(!data.lines.length) lines.append(el('p','The shared cart is empty.','note'));
+    if(data.conflict) lines.append(el('p','The group’s preferences or availability changed. Check your items before continuing.','note'));
+    else if(data.lines.length) lines.append(row(el('strong','Shared total'),el('strong',money(data.total_paise))));
+    if(data.menu.length&&!data.conflict){
+      const select=el('select');select.id='groupDish';select.setAttribute('aria-label','Choose a group dish');
+      const info=el('small'),price=el('strong');
+      for(const d of data.menu){
+        const option=el('option',d.name);
+        option.value=d.id;select.append(option);
+      }
+      if(previous&&available.has(previous)) select.value=previous;
+      select.onchange=()=>{
+        const dish=data.menu[select.selectedIndex];
+        price.textContent=money(dish.price_paise);
+        info.textContent=dish.prep_minutes+' min prep · ★ '+dish.rating.toFixed(1)+' · Listed allergens · '+
+          (dish.allergens.join(', ').replaceAll('_',' ')||'None');
+      };
+      select.onchange();
       const add=button('Add mine',()=>edit(select.value,(data.lines.find(l=>l.id===select.value)?.mine??0)+1),'dark');
-      controls.append(row(select,add));
+      const picker=el('div',undefined,'groupPicker');
+      picker.append(row(el('strong','Your dish'),price),select,info,add);controls.append(picker);
+    }else if(!data.conflict){
+      controls.append(el('p','No more dishes fit the preferences, budget or quantity limits. Remove an item or try another group.','note'));
     }
     if(data.host){
-      if(data.total_paise>0) controls.append(button('Review group order',async()=>{
-        const result=await api(path+'review',v);
-        if(active?.id!==data.id) return;
+      if(data.total_paise>0&&!data.conflict) controls.append(button('Review group order',()=>mutate(data,async()=>{
+        const result=await api(path+'review',version);
+        if(active!==data) return;
         stop();renderReceipt(result.preview_id,result.quote,false,data.id);
-      },'primary'));
-      if(link){
-        const share=el('input');share.readOnly=true;share.value=link;share.setAttribute('aria-label','Invitation link');
-        share.onfocus=()=>share.select();
-        const copy=button('Copy link',async()=>{
-          try{await navigator.clipboard.writeText(share.value);copy.textContent='Copied';}
-          catch{share.focus();share.select();copy.textContent='Select & copy';}
-        });
-        controls.append(row(share,copy));
-      }
-      controls.append(button(link?'Replace invite link':'Get new invite link',async()=>{
-        const result=await api(path+'invite',v);
-        if(active?.id===data.id) await open(data.id,result.invite);
-      }),el('p','Links expire with this group after two hours. A new link disables the old one. Only you can check out.','note'),
-      button('Close group',async()=>{
+      }),'primary'));
+      controls.append(sharing(data,()=>mutate(data,async()=>{
+        const result=await api(path+'invite',version);
+        if(active===data) await open(data.id,result.invite);
+      })));
+    }else controls.append(el('p','Only the host can check out. Your personal cart is separate.','note'));
+    controls.append(button('All group orders',hub,'textAction'));
+    if(data.host||data.can_leave) controls.append(button(data.host?'Close group':'Leave group',()=>mutate(data,async()=>{
+      if(data.host){
         if(!confirm('Close this group and discard the shared cart?')) return;
-        await api(path+'revoke',v);stop();$('modal').close();
-      }));
-    }else controls.append(el('p','Only the host can check out. Open Group orders to return to this cart.','note'));
+        await api(path+'revoke',version);
+      }else{
+        // An invite rotation can bump the version before the next scheduled refresh.
+        const latest=await api(path+'view');
+        if(active!==data) return;
+        const mine=latest.lines.filter(l=>l.mine).map(l=>l.mine+' × '+l.name);
+        const prompt=mine.length?'Leave this group and remove '+mine.join(', ')+'?':'Leave this group?';
+        if(!confirm(prompt)){render(latest);return;}
+        await api(path+'leave',{version:latest.version});
+      }
+      if(active===data) await hub();
+    }),'signOut'));
     modal('Group order',top,lines,controls);
   }
-  async function refresh(){
+  async function mutate(data,work){
+    if(busy||active!==data) return;
+    busy=true;
+    try{await work();}
+    catch(e){
+      if(active===data&&['CART_CONFLICT','GROUP_CONFLICT','GROUP_UNAVAILABLE'].includes(e.message)){
+        await refresh(true);
+        if(!active) return;
+      }
+      throw e;
+    }finally{busy=false;}
+  }
+  async function refresh(force=false){
     const current=active,token=generation;
-    if(!current||!$('modal').open||document.hidden) return;
+    if(!current||!dialog.open||(!force&&(document.hidden||busy))) return;
     try{
       const data=await api('groups/'+current.id+'/view');
-      if(token===generation&&active===current&&data.version!==current.version) render(data);
+      if(token!==generation||active!==current||(!force&&busy)) return;
+      // Profile edits can change availability without changing the draft revision.
+      if(force||JSON.stringify(data)!==JSON.stringify(current)) render(data);
     }catch(e){
       if(token!==generation) return;
       if(e.message==='GROUP_UNAVAILABLE'){
-        stop();modal('Group ended',el('p','This group was closed, checked out or expired.'));
+        stop();modal('Group ended',el('p','This group was closed, checked out or expired.'),button('Group orders',hub,'primary'));
       }
     }
   }
@@ -81,21 +211,15 @@ export function groupControls({$,api,el,row,modal,button,run,money,displayName,r
     const token=generation;
     const data=await api('groups/'+id+'/view');
     if(token!==generation) return;
-    if(secret) link=invite(secret);
-    render(data);
-    interval=setInterval(refresh,5000);
+    if(secret) link=location.origin+'/#group/'+secret;
+    render(data);interval=setInterval(()=>refresh(),4000);
   }
-  window.addEventListener('focus',refresh);
-  $('modal').addEventListener('close',()=>{if(!$('modal').open) stop();});
-  $('groups').onclick=()=>run($('groups'),async()=>{
-    const {groups}=await api('groups');
-    modal('Group orders',el('p','Start a group from a restaurant menu. Share the link with friends in your city.','note'),
-      ...groups.map(g=>button(displayName(g.restaurant,g.restaurant_id)+(g.host?' · Host':' · Member'),()=>open(g.id))));
-  });
-  return {stop,async create(restaurant_id){
-    const result=await api('groups',{restaurant_id});await open(result.id,result.invite);
-  },offer(secret){
-    modal('Join group order',el('p','Your dishes and the shared total will be visible to the group. Your personal cart stays separate.'),
-      button('Join group',async()=>{const result=await api('groups/join',{invite:secret});await open(result.id);},'primary'));
+  window.addEventListener('focus',()=>refresh());
+  dialog.addEventListener('close',()=>{if(!dialog.open) stop();});
+  $('groups').onclick=()=>run($('groups'),hub);
+  return {stop,create,hub,open,offer(secret){
+    stop();
+    modal('Join group order',el('p','Join a shared cart in your city. Your personal cart stays separate.'),
+      button('Join group',()=>accept(secret),'primary'));
   }};
 }
