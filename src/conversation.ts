@@ -1,7 +1,8 @@
 import type {Db} from './db.js';
 import type {Actor} from './auth.js';
 import {tighten,type Profile} from './catalogue.js';
-import {explicitRules,type Plan} from './planner.js';
+import {expandAmounts,explicitRules,type Plan} from './planner.js';
+import {parseRupees} from '../public/rupees.js';
 
 type Query=Pick<Plan,'dish'|'cuisine'|'restaurant_name'|'min_spice'|'restaurant_id'>;
 type Turn={
@@ -16,7 +17,13 @@ const words:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6,seven
 const allergens:Record<string,string>={moongfali:'peanut',mungfali:'peanut',moongphali:'peanut',doodh:'dairy',anda:'egg',ande:'egg'};
 export function normalize(message:string){
   const hindiOrder=/\b(?:chahiye|mangwa do|de do|order karo)[.! ]*$/i.test(message)||/चाहिए/.test(message);
-  return message.trim().toLowerCase()
+  const text=message.trim().toLowerCase().replace(/[.!]+$/,'');
+  // A bare "2k" is a price follow-up. Keep bare "2" as a numbered choice.
+  const amount=parseRupees(text);
+  if(amount!==undefined&&(/k$|,/.test(text)||/^(?:₹|rs|inr)/.test(text))) return 'under ₹'+amount;
+  return expandAmounts(text)
+    .replace(/^(?:my )?budget(?: of| is)?\s*[:=]?\s*(₹?\d+(?:\.\d{1,2})?)$/,'under $1')
+    .replace(/^(₹?\d+(?:\.\d{1,2})?) budget$/,'under $1')
     .replace(/^no rush[, ]+(?=show|list|browse|find)/,'')
     .replace(/मूंगफली|मूँगफली/g,'peanut').replace(/दूध/g,'dairy').replace(/अंडा/g,'egg')
     .replace(/नहीं|नही/g,'nahi').replace(/दो कर दो/g,'do kar do').replace(/वेज/g,'veg')
@@ -117,6 +124,11 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   if(filters.max_eta_minutes!==undefined&&(filters.max_eta_minutes<1||filters.max_eta_minutes>240)){
     c.problem='What delivery limit between 1 and 240 minutes should I use?';return;
   }
+  // A malformed numeric limit must not silently become an uncapped order.
+  if(filters.budget===undefined&&filters.max_eta_minutes===undefined&&
+    /\b(?:under|within|below|up to|budget(?: of| is)?|max(?:imum)?)\s*[:=]?\s*₹?\s*\d/.test(m)){
+    c.problem='What is your budget in rupees? You can type 2000 or 2k for ₹2,000.';return;
+  }
   if(filters.budget!==undefined&&filters.budget>100000){
     c.problem='What budget up to ₹100,000 should I use?';return;
   }
@@ -133,6 +145,9 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   if(prior?.query &&
     /^(?:(?:no|without|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)|(?:under|within) ₹?\d+(?:\.\d{1,2})?(?: minutes?)?|(?:only )?(?:veg|vegetarian|jain|spicy)(?: only)?)$/.test(m)){
     return {...prior.query,...filters,action:prior.query.restaurant_id?'menu':'search'};
+  }
+  if(filters.budget!==undefined&&/^(?:under|within) ₹?\d+(?:\.\d{1,2})?$/.test(m)){
+    return {action:'search',...filters};
   }
   const multi=m.match(/^(?:please )?(?:add|order|get me|bring me) (.+)$/);
   const orderText=multi?.[1].replace(/\s+(?:no|without|avoid|exclude)\s+(?:tree nuts?|peanuts?|soy|gluten|dairy|eggs?|shellfish)\b(?:(?:,\s*| (?:and|aur|or) )(?:tree nuts?|peanuts?|soy|gluten|dairy|eggs?|shellfish)\b)*/g,'');

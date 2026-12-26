@@ -50,10 +50,11 @@ try{
   assert(await host.locator('#editForm [name=city]').evaluate(e=>document.activeElement===e));
   await shot(host,'delivery');await click(host,'Close');
   await click(host,'Edit preferences');
-  await host.locator('#editForm [name=budget]').fill('2600');
+  await host.locator('#editForm [name=budget]').fill('₹2.6k');
   await host.locator('#editForm [value=peanut]').check();
   await click(host,'Save preferences');
   await host.locator('#summary').getByText('Peanut').waitFor();
+  assert.match(await host.locator('#dietSummary').innerText(),/₹2,600/);
   await click(host,'✦ Picks for you');await host.locator('#body .add').first().waitFor();
   const pick=host.locator('#body .quantity').first();
   await pick.locator('.add').click();await pick.getByText('1',{exact:true}).waitFor();

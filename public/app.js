@@ -3,6 +3,7 @@ import {icon,counter} from './controls.js';
 import {voiceControls} from './voice.js';
 import {groupControls} from './group.js';
 import {turnHistory} from './turn-history.js';
+import {parseRupees} from './rupees.js';
 const $=id=>document.getElementById(id);
 const money=paise=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:0}).format(paise/100);
 const labels={veg:'Vegetarian',nonveg:'No diet restriction',jain:'Jain',eggetarian:'Eggetarian',tree_nut:'Tree nuts'};
@@ -147,15 +148,32 @@ function signupStep(second){
   if(!$('entry').hidden) $('join').scrollIntoView({block:'nearest'});
 }
 $('stepBack').onclick=()=>{signupStep(false);$('join').elements.display_name.focus();};
+function budgetField(input){
+  // Use text input so a browser cannot silently discard the k in "2k".
+  function validate(){
+    const amount=parseRupees(input.value);
+    const valid=amount!==undefined&&amount>=0.01&&amount<=100000;
+    input.setCustomValidity(valid?'':'Enter ₹0.01 to ₹1,00,000. For ₹2,000, type 2000 or 2k.');
+    if(valid) return amount;
+  }
+  input.oninput=validate;
+  input.onchange=()=>{
+    const amount=validate();
+    if(amount!==undefined) input.value=String(amount);
+  };
+  return validate;
+}
+const signupBudget=budgetField($('join').elements.budget);
 $('join').onsubmit=e=>{
   e.preventDefault();
   const first=!$('credentialsStep').hidden;
   const step=first?$('credentialsStep'):$('preferencesStep');
+  const budget=first?undefined:signupBudget();
   for(const field of step.querySelectorAll('input,select')) if(!field.reportValidity()) return;
   if(first){signupStep(true);$('join').elements.address.focus({preventScroll:true});return;}
   run(step.querySelector('button.primary'),async()=>{
     const fields=new FormData($('join')),f=Object.fromEntries(fields);
-    const profile={city:f.city,diet:f.diet,budget:Number(f.budget),allergens:fields.getAll('avoid'),
+    const profile={city:f.city,diet:f.diet,budget,allergens:fields.getAll('avoid'),
       ...(f.eta?{max_eta_minutes:Number(f.eta)}:{})};
     try{
       const data=await api('signup',{email:f.email,password:f.password,display_name:f.display_name,address:f.address,profile});
@@ -288,11 +306,14 @@ function preferences(placeToUse){
     form.elements[key].value=val;
   }
   for(const box of form.querySelectorAll('[name=avoid]')) box.checked=profile.allergens.includes(box.value);
+  const editBudget=budgetField(form.elements.budget);
   form.onsubmit=e=>{
     e.preventDefault();
+    const budget=editBudget();
+    if(!form.reportValidity()) return;
     run(save,async()=>{
       const data=new FormData(form),f=Object.fromEntries(data);
-      await api('profile',{address:f.address,display_name:f.display_name,profile:{city:f.city,diet:f.diet,budget:Number(f.budget),
+      await api('profile',{address:f.address,display_name:f.display_name,profile:{city:f.city,diet:f.diet,budget,
         allergens:data.getAll('avoid'),...(f.eta?{max_eta_minutes:Number(f.eta)}:{})}},'PATCH');
       $('modal').close();restaurants=[];$('search').reset();$('chat').reset();clearChoices();speech.reset();switchMode(false);
       await enter(await api('me'));

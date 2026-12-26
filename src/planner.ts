@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {allergen,diet} from './catalogue.js';
+import {parseRupees} from '../public/rupees.js';
 
 import {readUsage,type Usage} from './usage.js';
 
@@ -17,12 +18,22 @@ export const planSchema=z.object({
 export type Plan=z.infer<typeof planSchema>;
 export type Planner={mode:'fixture'|'gemini'; model:string; singleAttempt?:boolean; plan:(message:string,signal:AbortSignal,observe?:(usage:Usage|null)=>void)=>Promise<Plan>};
 
+// Expand complete amounts before routing and before parsing quantities. Never
+// treat a unit such as "km" as a thousands suffix or split a catalogue ID.
+export function expandAmounts(message:string){
+  return message.replace(/(?<![\w.])(?:₹\s*|(?:rs\.?|inr)\s*)?(?:\d+(?:,\d+)*(?:\.\d+)?|\.\d+)(?:\s*k)?(?!\w|[.,]\d)/gi,token=>{
+    if(!/[k,₹]|rs|inr/i.test(token)) return token;
+    const amount=parseRupees(token);
+    return amount===undefined?token:(/^(?:₹|rs|inr)/i.test(token)?'₹':'')+amount;
+  });
+}
+
 // Narrow deterministic parser for exercising the same execution path without a provider.
 export function explicitRules(message:string):Partial<Plan>{
-  const m=message.toLowerCase()
+  const m=expandAmounts(message).toLowerCase()
     .replace(/\b(?:not|never|no longer) (?:an? )?(?:allergic to|vegetarian|veg|jain)\b/g,'')
     .replace(/\b(?:no|not|without|avoid) spicy\b/g,'');
-  const cap=m.match(/(?:under|within|budget(?: of)?|up to|below|max(?:imum)?)\s*₹?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))/);
+  const cap=m.match(/\b(?:under|within|budget(?: of| is)?|up to|below|max(?:imum)?)\s*[:=]?\s*₹?\s*(\d+(?:\.\d{1,2})?)(?![\w.]|,\d|\s*(?:min|kg|km|kilo))/);
   const eta=m.match(/\b(\d+)\s*min/);
   const exclusions=m.replace(/\b(?:no|without|avoid|allergic to|exclude) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)(?:(?:,\s*| (?:and|or|aur) )(?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish))+/g,
     group=>group.replace(/,\s*| (?:and|or|aur) /g,' no '));
@@ -59,7 +70,7 @@ export function resolveMealRequest(message:string,plan:Plan):Plan{
 }
 
 export const fixture:Planner={mode:'fixture',model:'local-patterns',async plan(message){
-  const s=message.toLowerCase(),restaurant_id=s.match(/\br\d{3}\b/)?.[0].toUpperCase();
+  const s=expandAmounts(message).toLowerCase(),restaurant_id=s.match(/\br\d{3}\b/)?.[0].toUpperCase();
   const dish_id=s.match(/\bd\d{4}\b/)?.[0].toUpperCase();
   const query=s.match(/\b(prawn curry|egg fried rice|chicken biryani|paneer biryani|paneer biryanis|veg dum biryani)\b/)?.[1].replace(/biryanis$/,'biryani');
   const cuisine=s.match(/\b(chinese|desserts?|north indian|south indian|street food|seafood|healthy|biryani)\b/)?.[1].replace(/^dessert$/,'desserts');

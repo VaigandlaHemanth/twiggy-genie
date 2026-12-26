@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import {makeApp} from '../src/app.js';
 import {openDb,migrate,type Db} from '../src/db.js';
 import {digest,identify,type Actor} from '../src/auth.js';
-import {fixture,gemini,type Planner} from '../src/planner.js';
+import {explicitRules,fixture,gemini,type Planner} from '../src/planner.js';
+import {parseRupees} from '../public/rupees.js';
 import {readUsage,usageTotals} from '../src/usage.js';
 import {recover} from '../src/recovery.js';
 import {mealPeriod,suggestions,weatherClient} from '../src/suggestions.js';
@@ -120,6 +121,54 @@ test('Demo session · origin, expiry and account isolation',async()=>{
   assert.equal((await send(second,'tools/view_cart')).error,'SIGN_IN_REQUIRED');
 });
 
+
+test('Budget · numeric forms, thousands and unrelated units stay distinct',()=>{
+  for(const [input,value] of [['2',2],['2k',2000],['₹ 2 K',2000],['2.5k',2500],['.5k',500],
+    ['Rs. 2,000',2000],['1,00,000',100000],['1.00001k',1000.01],['2000.50',2000.5]] as const){
+    assert.equal(parseRupees(input),value,input);
+    assert.equal(explicitRules('under '+input).budget,value,input);
+  }
+  for(const input of ['2kg','2 km','2kcal','2kk','2,00','2.333333k','2 min']){
+    assert.equal(parseRupees(input),undefined,input);
+    assert.equal(explicitRules('under '+input).budget,undefined,input);
+  }
+  assert.equal(normalize('2'),'2');
+  assert.equal(normalize('2k ke andar veg biryani'),'under 2000 veg biryani');
+});
+test('Budget · 2k corrects an earlier ₹2 filter and still respects the saved limit',async()=>{
+  const c=await client();
+  await c.turn('Show biryani under ₹2');
+  assert.equal((await c.cart()).shopping_profile.budget,2);
+  for(const [message,value] of [['2k',2000],['my budget is 2.5K',2500],['show biryani under ₹2,000',2000],
+    ['show biryani under 5k',3000]] as const){
+    const t=await c.turn(message);
+    assert.equal(t.outcome,'results',message);assert(t.local);
+    assert.equal((await c.cart()).shopping_profile.budget,value,message);
+    assert.deepEqual((await c.cart()).items,{});
+  }
+  assert.equal((await c.turn('show food under 101k')).outcome,'clarify');
+  assert.equal((await c.turn('order veg dum biryani under 2kk')).outcome,'clarify');
+  assert.deepEqual((await c.cart()).items,{});
+});
+test('Budget · 2k is ₹2,000 on the receipt and a separate quantity still applies',async()=>{
+  const c=await client();
+  const t=await c.turn('Order 2 veg dum biryani under 2k');
+  assert.equal(t.outcome,'proposal');
+  assert.equal(t.quote.total_paise,45600);
+  assert.equal(t.quote.receipt.budget_paise,200000);
+  assert.equal((await c.add('D9102',7)).status,'OVER_BUDGET');
+  assert.deepEqual((await c.cart()).items,{D9102:2});
+});
+test('Budget · the model receives expanded rupees on the planner path',async()=>{
+  let received='';
+  const c=await client({},await serve(mock(async text=>{
+    received=text;return {action:'search',cuisine:'biryani'};
+  })));
+  const t=await c.turn('Browse something comforting under ₹2.5K');
+  assert.equal(received,'browse something comforting under ₹2500');
+  assert.equal(t.outcome,'results');
+  assert.equal((await c.cart()).shopping_profile.budget,2500);
+});
 
 // Synthetic regression cases from an independent review. Reuse only the isolated fixtures above.
 for(const request of ['Show biryani under ₹100','Show food within 1 minute','Show food without peanuts','Show food under ₹100']){
