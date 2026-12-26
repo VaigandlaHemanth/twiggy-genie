@@ -155,7 +155,10 @@ try{
   await host.locator('.checks').getByText(/1 joined/).waitFor();
   await host.locator('.groupLines').getByText(/1 ×/).waitFor();
   assert.equal(await host.getByLabel('Invitation link').count(),0);
-  await click(member,'Close');
+  await heading(member,'Group ended');
+  await member.locator('#body').getByRole('button',{name:'Group orders',exact:true}).click();
+  await heading(member,'Group orders');
+  assert.equal(await member.locator('#body .profileLinks button').count(),0);
   host.once('dialog',d=>d.accept());await click(host,'Close group');await heading(host,'Group orders');
   assert.equal(await host.locator('#body .profileLinks button').count(),0);
   assert.equal(await host.locator('#count').innerText(),'2 items');

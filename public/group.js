@@ -233,7 +233,7 @@ export function groupControls({$,api,el,row,modal,button,run,money,restaurants,c
     }catch(e){
       if(token!==generation) return;
       if(e.message==='GROUP_UNAVAILABLE'){
-        stop();modal('Group ended',el('p','This group was closed, checked out or expired.'),button('Group orders',hub,'primary'));
+        stop();modal('Group ended',el('p','This group closed, expired or is no longer shared with you.'),button('Group orders',hub,'primary'));
       }
     }
   }
