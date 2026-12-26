@@ -50,7 +50,10 @@ async function quoteFor(tx:Db,group:Draft,people:Member[]){
 }
 async function snapshot(tx:Db,group:Draft,people:Member[],user:string){
   const profile=restrictions(group,people);
-  const menu=await getMenu(tx,profile,{restaurant_id:group.restaurant_id});
+  // A new member's preferences must not silently change a viewer's menu.
+  // The joint constraints are still checked for every edit and checkout.
+  const viewer=people.find(m=>m.user_id===user)!;
+  const menu=await getMenu(tx,viewer.profile,{restaurant_id:group.restaurant_id});
   const quote=await quoteFor(tx,group,people);
   const mine=people.find(m=>m.user_id===user)!.items;
   const all=combined(people);
@@ -192,6 +195,18 @@ export function groupRoutes(db:Db){
       }
       if(!g.active||g.closed) return failure();
       const people=await members(tx,g.id);
+      if(!people.some(m=>m.user_id===actor.id)) return failure();
+      if(action==='remove'&&host){
+        // A participant index is meaningful only at this locked revision.
+        const parsed=version.extend({participant:z.number().int().nonnegative()}).safeParse(req.body);
+        if(!parsed.success||parsed.data.version!==g.version) return failure('CART_CONFLICT');
+        const guest=people[parsed.data.participant];
+        if(!guest||guest.user_id===actor.id) return failure();
+        await tx.query('DELETE FROM group_members WHERE group_id=$1 AND user_id=$2',[g.id,guest.user_id]);
+        await tx.query('UPDATE group_drafts SET invite_hash=NULL WHERE id=$1',[g.id]);
+        await bump(tx,g);
+        return snapshot(tx,g,people.filter(m=>m!==guest),actor.id);
+      }
       if(action==='view') return snapshot(tx,g,people,actor.id);
       if(action==='edit'){
         const input=edit.safeParse(req.body);

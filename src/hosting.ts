@@ -1,4 +1,23 @@
 import type {Request} from 'express';
+import {isIP} from 'node:net';
+
+export function httpPolicy(env:NodeJS.ProcessEnv=process.env){
+  const trusted=(env.TWIGGY_TRUSTED_PROXIES??'').split(',').map(s=>s.trim()).filter(Boolean);
+  for(const subnet of trusted){
+    const [ip,bits,extra]=subnet.split('/');
+    const family=isIP(ip);
+    if(!family||extra!==undefined||(bits!==undefined&&(!/^[1-9]\d*$/.test(bits)||Number(bits)>(family===4?32:128)))){
+      throw Error('Expected explicit trusted proxy addresses or nonzero CIDR ranges');
+    }
+  }
+  const grading=env.TWIGGY_ENABLE_EVAL_TOKEN===undefined
+    ?env.NODE_ENV!=='production':env.TWIGGY_ENABLE_EVAL_TOKEN==='1';
+  return {trusted,grading};
+}
+export function requestSource(req:Request){
+  // Express walks X-Forwarded-For right to left only through configured proxies.
+  return req.ip&&isIP(req.ip)?req.ip:req.socket.remoteAddress??'unknown';
+}
 
 // Render terminates TLS. Pin the public origin independently of forwarded headers.
 export function hosting(env:NodeJS.ProcessEnv=process.env){

@@ -15,6 +15,9 @@ services:
         value: production
       - key: TWIGGY_HOSTED
         value: "1"
+      # Enable disposable simulated accounts during Round 2 grading only.
+      - key: TWIGGY_ENABLE_EVAL_TOKEN
+        value: "1"
       - key: GEMINI_MODEL
         value: gemini-3.1-flash-lite
       - key: TWIGGY_DATA_DIR

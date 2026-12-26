@@ -7,7 +7,8 @@ export interface Db {
 }
 export async function openDb(connectionString?: string, localPath?:string): Promise<Db> {
   if (connectionString) {
-    const pool = new pg.Pool({connectionString});
+    const pool = new pg.Pool({connectionString,connectionTimeoutMillis:10000});
+    pool.on('error',()=>console.error('PostgreSQL idle connection lost'));
     return {async transaction(work){
       const client=await pool.connect();
       try{

@@ -9,13 +9,15 @@ type Turn={
   selected?:string; quantity?:number; pending?:boolean; restaurants?:string[];
 };
 export type Context={
-  key:string; turns:Turn[]; state:Turn; message:string; local?:Plan; reference?:string;
+  committed:Profile; hasCart:boolean; key:string; turns:Turn[]; state:Turn; message:string; local?:Plan; reference?:string;
   problem?:string; sensitive:boolean;
 };
 const words:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,ek:1,do:2,teen:3,chaar:4,paanch:5};
 const allergens:Record<string,string>={moongfali:'peanut',mungfali:'peanut',moongphali:'peanut',doodh:'dairy',anda:'egg',ande:'egg'};
 export function normalize(message:string){
+  const hindiOrder=/\b(?:chahiye|mangwa do|de do|order karo)[.! ]*$/i.test(message)||/चाहिए/.test(message);
   return message.trim().toLowerCase()
+    .replace(/^no rush[, ]+(?=show|list|browse|find)/,'')
     .replace(/मूंगफली|मूँगफली/g,'peanut').replace(/दूध/g,'dairy').replace(/अंडा/g,'egg')
     .replace(/नहीं|नही/g,'nahi').replace(/दो कर दो/g,'do kar do').replace(/वेज/g,'veg')
     .replace(/बिरयानी/g,'biryani').replace(/के अंदर/g,'ke andar').replace(/रुपये|रुपए/g,'rupees')
@@ -24,14 +26,14 @@ export function normalize(message:string){
     .replace(/\b(dikhao|dikha do)\b/g,'show').replace(/[.!]+$/,'')
     .replace(/\b(moongfali|mungfali|moongphali|doodh|anda|ande)\b/g,s=>allergens[s])
     .replace(/\b(peanuts?|dairy|eggs?|soy|gluten|shellfish|tree nuts?)\s+(?:nahi[n]?|mat (?:daalna|dalna|dalo|daalo))\b/g,'no $1')
-    .replace(/\b(?:bina|bagair)\s+([a-z]+)(?:\s+ke)?\b/g,'without $1')
+    .replace(/\b(?:bina|bagair)\s+(tree nuts?|[a-z]+)(?:\s+ke)?\b/g,'without $1')
     .replace(/₹?\s*(\d+(?:\.\d+)?)\s*(?:rs\.?|rupaye|rupees?)?\s*ke (?:andar|neeche)\b/g,' under $1 ')
     .replace(/\b(\d+) (?:minutes?|min) (?:mein|me|ke andar)\b/g,'within $1 minutes')
     .replace(/^(ek|do|teen|chaar|paanch|\d+) kar do$/,(_,n)=>'make it '+(words[n]??n))
     .replace(/\b(pehla|pehli|dusra|doosra|dusri|teesra)\s+(?:wala\s+)?(?:add kar do|laga do|de do)/,
       (_,w:string)=>'add the '+(w.startsWith('p')?'first':w.startsWith('d')?'second':'third')+' one')
     .replace(/^mujhe\s+/,'').replace(/\s+(chahiye|mangwa do|de do|order karo)$/,'')
-    .replace(/^(ek|do|teen|chaar|paanch)\s+(?!(?:not|you|we|i|they)\b)/,(_,w:string)=>'order '+words[w]+' ')
+    .replace(/^(ek|do|teen|chaar|paanch)\s+(?!(?:not|you|we|i|they)\b)/,(original,w:string)=>w==='do'&&!hindiOrder?original:'order '+words[w]+' ')
     .replace(/^(please )?(order|add|get me|bring me) (one|two|three|four|five|six|seven|eight|nine|ten)\b/,
       (_,please,verb,n)=>(please??'')+verb+' '+words[n])
     .replace(/\bbiryanis\b/g,'biryani')
@@ -49,12 +51,25 @@ function localBrowse(message:string,filters:Partial<Plan>):Plan|undefined{
   const match=request.match(/^(?:show|find|list|browse)(?: me)? (?:(?:veg|vegetarian|jain|spicy) )?(biryani|north indian|south indian|street food|chinese|seafood|healthy|desserts?|restaurants|food|dishes)$/);
   if(!match) return;
   const cuisine=/^(restaurants|food|dishes)$/.test(match[1])?undefined:match[1].replace(/^dessert$/,'desserts');
-  return {action:'search',cuisine,...filters};
+  return {action:'search',cuisine,...(cuisine==='biryani'?{dish:'biryani'}:{}),...filters};
 }
 export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   const {message:m,state}=c;
   const prior=c.turns.at(-1);
   if(c.sensitive) return;
+  // A denial of a preference never opts a user in or out of a saved exclusion.
+  if(/\b(?:not|never|no longer|isn't|aren't|wasn't|amn't) (?:an? )?(?:allergic|veg|vegetarian|vegan|jain)\b|\b(?:don't|do not) have (?:an? )?.*allerg/.test(m)){
+    c.problem='Your saved preferences are unchanged. To change them, open Account and edit your preferences.';return;
+  }
+  if(/\b(?:no|not|without|avoid) (?:spicy|spice|chilli|chilies)\b/.test(m)){
+    c.problem='Would you like a mild dish? Check the spice level on the menu before adding it.';return;
+  }
+  if(/^no rush[, ]*$/.test(m)){
+    c.problem='What would you like to browse? You can set a delivery time if you need one.';return;
+  }
+  if(/^do\b(?! not\b)/.test(m)){
+    c.problem='Which dish or restaurant should I check? Your cart is unchanged.';return;
+  }
   if(/\b(cancel|cancellation|cancelled|refund)\b/.test(m)){
     c.problem='To cancel, open your order and choose Cancel order before dispatch. Your cart is unchanged.';return;
   }
@@ -94,7 +109,7 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   const change=m.match(/^(?:make (?:it|that)|set (?:it )?to) (\w+)$/);
   if(change){
     const n=words[change[1]]??Number(change[1]);
-    if(staleTurn||!Number.isInteger(n)||n<1||n>10){c.problem=stale;return;}
+    if(staleTurn||!Number.isInteger(n)||n<0||n>10){c.problem=stale;return;}
     c.reference=state.selected;
     return {action:'set',dish_id:c.reference,quantity:n};
   }
@@ -107,16 +122,20 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   }
   const browse=localBrowse(m,filters);
   if(browse) return browse;
-  if(!prior?.query&&state.version&&/^(?:under|within) ₹?\d+(?: minutes?)?$/.test(m)) return {action:'preview',...filters};
-  if(!prior?.query&&filters.allergens?.length&&/^(?:no|without|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)$/.test(m)){
-    return {action:state.version?'preview':'search',...filters};
+  // A standalone constraint after adding an item applies to checkout. An
+  // explicit menu search above only affects browsing, even with a full cart.
+  const standaloneExclusion=/^(?:no|without|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)$/.test(m);
+  if(standaloneExclusion&&c.hasCart) return {action:'preview',...filters};
+  if(c.hasCart&&(!prior?.query||state.selected||state.quantity)&&/^(?:under|within) ₹?\d+(?:\.\d{1,2})?(?: minutes?)?$/.test(m)){
+    return {action:'preview',...filters};
   }
+  if(!prior?.query&&standaloneExclusion) return {action:'search',...filters};
   if(prior?.query &&
-    /^(?:(?:no|without|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)|(?:under|within) ₹?\d+(?: minutes?)?|(?:only )?(?:veg|vegetarian|jain|spicy)(?: only)?)$/.test(m)){
+    /^(?:(?:no|without|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)|(?:under|within) ₹?\d+(?:\.\d{1,2})?(?: minutes?)?|(?:only )?(?:veg|vegetarian|jain|spicy)(?: only)?)$/.test(m)){
     return {...prior.query,...filters,action:prior.query.restaurant_id?'menu':'search'};
   }
   const multi=m.match(/^(?:please )?(?:add|order|get me|bring me) (.+)$/);
-  const orderText=multi?.[1].split(/\s+(?:no|without|avoid|exclude)\s+/)[0];
+  const orderText=multi?.[1].replace(/\s+(?:no|without|avoid|exclude)\s+(?:tree nuts?|peanuts?|soy|gluten|dairy|eggs?|shellfish)\b(?:(?:,\s*| (?:and|aur|or) )(?:tree nuts?|peanuts?|soy|gluten|dairy|eggs?|shellfish)\b)*/g,'');
   if(multi&&orderText&&/\s(?:and|aur|\+)\s/.test(orderText)){
     const named=multi[1].match(/\s+from\s+(.+?)(?=\s+(?:under|within|without|no)\b|$)/);
     const parts=orderText.split(/\s(?:and|aur|\+)\s/);
@@ -145,18 +164,19 @@ async function contextState(db:Db,actor:Actor,key:string){
   const staleTurn=!!last&&(last.revision!==revision||cart.version!==last.version);
   const turns=staleTurn?[]:cart.turns??[];
   const state:Turn=structuredClone(turns.at(-1)??{choices:[],revision,version:cart.version,profile:actor.profile});
-  state.profile=tighten(tighten(actor.profile,cart.restrictions),state.profile);
-  return {state,turns,staleTurn};
+  const committed=tighten(actor.profile,cart.restrictions);
+  state.profile=tighten(committed,state.profile);
+  return {state,turns,staleTurn,committed,hasCart:!!cart.restrictions};
 }
 export async function shoppingActor(db:Db,actor:Actor,key:string):Promise<Actor>{
   const {state}=await contextState(db,actor,key);
   return {...actor,profile:state.profile};
 }
 export async function prepareChat(db:Db,actor:Actor,key:string,input:string):Promise<Context>{
-  const {state,turns,staleTurn}=await contextState(db,actor,key);
+  const {state,turns,staleTurn,committed,hasCart}=await contextState(db,actor,key);
   const sensitive=/(?:^|[^\w-])(?:[\w-]{43}(?![\w-])|(?:AIza|AQ\.)[\w-]{30,})/.test(input);
   const message=normalize(input);
-  const c:Context={key,state,turns,message,sensitive};
+  const c:Context={key,state,turns,message,sensitive,committed,hasCart};
   c.local=localRequest(c,staleTurn);
   return c;
 }

@@ -9,6 +9,12 @@ With the catalogue installed, run `npm.cmd run interview` from the project folde
 3. **Run it again.** “Here is the time until the complete response arrives, including database work over local HTTP. For these requests, the server can resolve the meaning directly. A request with an unfamiliar qualifier goes through the planner.”
 4. **Show the order count.** “Ten requests confirm one receipt. They all get the same order back. If the cart changes first, that receipt can no longer authorize an order.”
 
+## A second demo with an unexpected budget
+
+Use a vegetarian Hyderabad profile with a saved cap above ₹300 and an empty cart. Ask “Show veg biryani under ₹200”. In the supplied catalogue a ₹228 option takes about 21 minutes. Ask the interviewer to pick a new budget. The server computes the difference from eligible catalogue entries, with no generated prices. Choosing **Try ₹228** repeats the search. The cart stays empty until you add something.
+
+Then review an item, search under a smaller budget and show that the original receipt still works. To demonstrate the opposite case, change a quantity in another tab and put it back. The old receipt can no longer authorize that cart revision.
+
 ## What to show if they ask how
 
 | Question | Evidence |
@@ -25,6 +31,10 @@ With the catalogue installed, run `npm.cmd run interview` from the project folde
 [The benchmark](scripts/interview.mjs) signs in a fictional account, warms up once, then repeats the same five-turn conversation 20 times. It resets the cart and chat between conversations. Each sample runs from starting the HTTP request through receiving the entire event stream. The dashboard reports nearest-rank p50 and p95 across 100 turns. Lower times are better. Startup, signup, resets, checkout, browser rendering, hosted network latency and model inference are excluded.
 
 The local planner is instrumented to count invocations. One invocation can have a very different cost in a hosted configuration. Do not extrapolate these results to all requests or quote them as Gemini latency. The checkout demonstration sends overlapping HTTP requests to PGlite, which uses one database connection. Use the separate PostgreSQL results to discuss transactions under concurrent writes.
+
+## Earlier Gemini run
+
+An earlier build completed 102 of 120 slots successfully on the first attempt and 111 after retries. The 40 scenarios use 13 distinct prompt texts and 39 profile records. Twenty-nine scenarios passed all three runs on first attempts, rising to 37 after retries. Three were consistently blocked. Completed-turn p95 was 3,995 ms. Including seven timeouts, p95 was 25,004 ms across the 128 timed attempts out of 129. One duration was missing. The two workloads differ, so subtracting the local median from the Gemini median does not measure a speedup.
 
 ## Example comparison on 26 December 2026
 

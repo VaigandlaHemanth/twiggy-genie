@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import type {Actor} from './auth.js';
-import {eligible,travelMinutes,tighten,type Profile,type Dish,type Restaurant} from './catalogue.js';
+import {suitsDiet,travelMinutes,tighten,type Profile,type Dish,type Restaurant} from './catalogue.js';
 import type {Db} from './db.js';
 
 export const HIGH_VALUE_PAISE=200_000;
@@ -42,7 +42,7 @@ export async function price(db:Db,actor:Actor,restaurantId:string,items:Record<s
   let prep:number|null=0;
   for(const [id,quantity] of Object.entries(items).sort()){
     const d=rows.find(x=>x.body.id===id)?.body;
-    if(!d||!eligible(d,actor.profile)) return 'DISH_NOT_ALLOWED';
+    if(!d||!suitsDiet(d,actor.profile)) return 'DISH_NOT_ALLOWED';
     prep=prep!==null&&Number.isInteger(d.prep_minutes)?Math.max(prep,d.prep_minutes):null;
     lines.push({dish_id:id,name:d.name,quantity,unit_price_paise:d.price*100,
       veg_type:d.veg_type,jain_friendly:d.jain_friendly,allergens:d.allergens});
@@ -121,7 +121,7 @@ const browserEdit=z.discriminatedUnion('action',[
   z.object({action:z.literal('undo'),version:editVersion}).strict(),
   z.object({action:z.literal('repeat'),order_id:z.uuid(),version:editVersion}).strict()
 ]);
-export async function changeCart(db:Db,actor:Actor,input:unknown){
+export async function changeCart(db:Db,actor:Actor,input:unknown,ownerProfile=actor.profile){
   const parsed=browserEdit.safeParse(input);
   if(!parsed.success||actor.scope!=='interactive') return {status:'INVALID_ACTION'};
   const data=parsed.data;
@@ -133,7 +133,9 @@ export async function changeCart(db:Db,actor:Actor,input:unknown){
       const count=cart.items[data.dish_id]??0;
       if(count===data.quantity) return {status:'CART_CONFLICT'};
       const line={dish_id:data.dish_id,quantity:data.quantity};
-      result=await applyLines(tx,actor,[line],cart.version,count>0);
+      // A smaller amount of an existing line should not commit a subsequent browse filter.
+      const editor=data.quantity<count?{...actor,profile:ownerProfile}:actor;
+      result=await applyLines(tx,editor,[line],cart.version,count>0);
     }else{
       let restore:Cart;
       if(data.action==='undo'){
@@ -182,7 +184,8 @@ export async function tightenCart(db:Db,actor:Actor,requested:Profile){
   const after=tighten(before,requested);
   if(JSON.stringify(before)===JSON.stringify(after)) return 'ok';
   const [saved]=await db.query(`UPDATE carts SET restrictions=$1::jsonb,version=version+1
-    WHERE user_id=$2 AND version=$3 RETURNING version`,[JSON.stringify(after),actor.id,cart.version]);
+    WHERE user_id=$2 AND version=$3 AND EXISTS(SELECT 1 FROM eval_users WHERE id=$2 AND profile_version=$4)
+    RETURNING version`,[JSON.stringify(after),actor.id,cart.version,actor.profile_version??0]);
   if(!saved) return 'CART_CONFLICT';
   const checked=await price(db,{...actor,profile:after},cart.restaurant_id,cart.items);
   return typeof checked==='string'?checked:'ok';

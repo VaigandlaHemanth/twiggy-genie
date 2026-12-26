@@ -11,7 +11,8 @@ import {recover} from '../src/recovery.js';
 import {mealPeriod,suggestions,weatherClient} from '../src/suggestions.js';
 import {applyLines,viewCart,placeOrder} from '../src/commerce.js';
 import {normalize} from '../src/conversation.js';
-import type {Profile} from '../src/catalogue.js';
+import {dishMatches,matchesOrderName,type Profile} from '../src/catalogue.js';
+
 
 const defaults:Profile={city:'Hyderabad',diet:'veg',budget:3000,allergens:[]};
 let db:Db;
@@ -85,6 +86,149 @@ const example={action:'cart'} as const;
 function mock(plan:Planner['plan']):Planner{return {mode:'gemini',model:'gemini-test',plan};}
 const signal=new AbortController().signal;
 
+
+// Synthetic regression cases from an independent review. Reuse only the isolated fixtures above.
+for(const request of ['Show biryani under ₹100','Show food within 1 minute','Show food without peanuts','Show food under ₹100']){
+  test('Audit · browsing leaves an existing receipt intact · '+request,async()=>{
+    const c=await client();await c.add('D9103');
+    const before=await c.cart(),id=await c.review();
+    const turn=await c.turn(request);
+    assert(['results','refusal'].includes(turn.outcome));
+    const after=await c.cart();
+    assert.equal(after.cart_version,before.cart_version);
+    assert.deepEqual(after.quote,before.quote);assert.equal(after.status,'ok');
+    assert.equal((await c.confirm(id)).status,'ok');
+  });
+}
+for(const question of ['do veg dishes have nuts?','do spicy items contain egg','do restaurants deliver to Madhapur?']){
+  test('Audit · preserve English question · '+question,async()=>{
+    assert(!normalize(question).startsWith('order '));
+    const c=await client({},await serve(mock(async()=>({action:'propose',dish:'lemon rice'}))));
+    await c.turn(question);assert.deepEqual((await c.cart()).items,{});
+  });
+}
+for(const phrase of ['I am not allergic to peanuts','I am not vegetarian','I am not vegan','no spicy','no peanuts please, actually I am not allergic to peanuts']){
+  test('Audit · ambiguous preference does not change the cart · '+phrase,async()=>{
+    const c=await client({diet:'nonveg'},await serve(mock(async()=>({action:'propose',dish:'lemon rice'}))));
+    const before=await c.cart();const t=await c.turn(phrase);
+    assert.equal(t.outcome,'clarify');assert.deepEqual((await c.cart()).shopping_profile,before.shopping_profile);
+    assert.deepEqual((await c.cart()).items,{});
+    if(phrase==='no spicy') assert.doesNotMatch(JSON.stringify(t.events),/allergen/i);
+  });
+}
+test('Audit · saved allergy remains in force after a negation',async()=>{
+  const c=await client({allergens:['peanut']});
+  await c.turn('I am not allergic to peanuts');assert.equal((await c.add('D9103')).status,'DISH_NOT_ALLOWED');
+});
+test('Audit · no rush is a time preference',async()=>{
+  const c=await client();assert.equal((await c.turn('no rush, show biryani')).outcome,'results');
+  assert.doesNotMatch(JSON.stringify((await c.turn('no rush')).events),/allergen/i);
+});
+test('Audit · bilingual quantity and tree nuts',()=>{
+  assert.equal(normalize('bina tree nuts ke biryani'),'without tree nuts biryani');
+  assert.equal(normalize('do veg biryani chahiye'),'order 2 veg biryani');
+  assert.equal(normalize('do kar do'),'make it 2');
+});
+test('Audit · make it zero removes just the selected item',async()=>{
+  const c=await client();await c.turn('add D9102');await c.turn('make it 0');
+  assert.deepEqual((await c.cart()).items,{});
+});
+test('Audit · revise a browsing limit within the saved profile',async()=>{
+  const c=await client({budget:450});await c.turn('show food under ₹100');
+  await c.turn('under ₹500');assert.equal((await c.cart()).shopping_profile.budget,450);
+});
+test('Audit · a wider search cannot loosen committed cart limits',async()=>{
+  const c=await client();await c.turn('show food under ₹300');await c.add();
+  await c.turn('show food under ₹800');assert.equal((await c.add()).status,'OVER_BUDGET');
+});
+test('Audit · per-item cap covers both portions while the saved total still applies',async()=>{
+  const c=await client();const t=await c.turn('order 2 veg dum biryani under ₹240 each');
+  assert.equal(t.quote.total_paise,45600);assert.equal(t.quote.receipt.budget_paise,48000);
+  const b=await client({budget:350});await b.turn('order 2 veg dum biryani under ₹240 each');
+  assert.deepEqual((await b.cart()).items,{});
+});
+test('Audit · a dish above budget reports a price issue',async()=>{
+  const c=await client({budget:100});assert.equal((await c.add()).status,'OVER_BUDGET');
+});
+test('Audit · compound orders keep both items after an exclusion',async()=>{
+  const c=await client();await c.turn('order lemon rice without peanuts and sweet lassi');
+  assert.deepEqual((await c.cart()).items,{D9104:1,D9105:1});
+});
+test('Audit · compound order with incompatible second item stays atomic',async()=>{
+  const c=await client();await c.turn('order lemon rice without dairy and sweet lassi');
+  assert.deepEqual((await c.cart()).items,{});
+});
+test('Audit · token matching distinguishes egg, veggie and eggplant',async()=>{
+  for(const name of ['Veggie Fried Rice','Eggplant Curry']) assert(!dishMatches(name,'egg'));
+  assert(dishMatches('Egg Fried Rice (Regular)','egg rice'));
+  assert(matchesOrderName('Hyderabadi Chicken Biryani (Regular)','Chicken Biryani'));
+  assert(!matchesOrderName('Mini Lemon Rice','Lemon Rice'));
+});
+test('Audit · a member sees their own menu while group validation stays strict',async()=>{
+  const g=await group({},{allergens:['peanut']});
+  assert((await g.view()).menu.some((d:{id:string})=>d.id==='D9103'));
+  assert(!(await g.guest.api(g.path+'view')).menu.some((d:{id:string})=>d.id==='D9103'));
+  assert.equal((await g.edit(g.host,'D9103',1)).error,'GROUP_CONFLICT');
+});
+test('Audit · host can remove a guest and recover a conflicting cart',async()=>{
+  const g=await group();await g.edit(g.host,'D9103',1);await g.edit(g.guest,'D9104',1);
+  const prior=await g.review();await g.guest.patch({allergens:['peanut']});
+  const before=await g.view();assert(before.conflict);
+  const input={version:before.version,participant:before.participants.findIndex((p:{host:boolean})=>!p.host)};
+  assert((await g.guest.api(g.path+'remove',input)).error);
+  assert((await g.host.api(g.path+'remove',{...input,version:input.version-1})).error);
+  const after=await g.host.api(g.path+'remove',input);
+  assert.equal(after.count,1);assert.equal(after.total_paise,20000);assert(!after.conflict);
+  assert((await g.guest.api(g.path+'view')).error);
+  assert((await g.guest.api('groups/join',{invite:g.invite})).error);
+  assert.equal((await g.confirm(prior.preview_id)).status,'STALE_PREVIEW');
+});
+test('Audit · transient weather failure expires early while valid data stays cached',async()=>{
+  let n=0,now=0;
+  const weather=weatherClient(async()=>{
+    if(++n===1) throw Error('offline');
+    return Response.json({current:{temperature_2m:23,weather_code:61}});
+  },()=>now);
+  assert.equal(await weather('Hyderabad'),undefined);now=31000;
+  assert.equal((await weather('Hyderabad'))?.temperature_2m,23);
+  now=70000;await weather('Hyderabad');assert.equal(n,2);
+});
+
+test('Audit · budget explanation uses the cheapest eligible price without changing the cart',async()=>{
+  const c=await client();
+  const t=await c.turn('show veg biryani under ₹130 within 20 minutes');
+  const options=t.events.find(e=>e.options).options;
+  assert.equal(options.length,1);assert.equal(options[0].request,'under ₹150');
+  assert.match(options[0].text,/₹20 more/);
+  assert.deepEqual((await c.cart()).items,{});assert.equal((await c.cart()).shopping_profile.budget,130);
+  const follow=await c.turn(options[0].request);
+  assert.equal(follow.outcome,'results');assert.deepEqual((await c.cart()).items,{});
+  assert.equal((await c.cart()).shopping_profile.max_eta_minutes,20);
+});
+test('Audit · time explanation excludes an earlier peanut dish and keeps the rupee limit',async()=>{
+  const c=await client();
+  const t=await c.turn('show biryani under ₹200 within 10 minutes without peanuts');
+  const options=t.events.find(e=>e.options).options;
+  assert.equal(options.length,1);assert.equal(options[0].request,'within 13 minutes');
+  assert.match(options[0].text,/Mini Veg Dum Biryani/);
+  assert.equal((await c.turn(options[0].request)).outcome,'results');
+  const cart=await c.cart();assert.equal(cart.shopping_profile.budget,200);
+  assert.deepEqual(cart.shopping_profile.allergens,['peanut']);assert.deepEqual(cart.items,{});
+});
+test('Audit · no offer relaxes the saved profile or two limits together',async()=>{
+  const c=await client({budget:140,max_eta_minutes:12});
+  const t=await c.turn('show biryani under ₹120 within 10 minutes');
+  assert(!t.events.some(e=>e.options));
+  const other=await client();
+  const both=await other.turn('show biryani under ₹100 within 5 minutes');
+  assert(!both.events.some(e=>e.options));
+});
+test('Audit · editing and restoring the same quantity never restores approval',async()=>{
+  const c=await client();await c.add();const receipt=await c.review();
+  for(const quantity of [2,1]) await c.api('tools/set_cart_item',{dish_id:'D9102',quantity});
+  assert.deepEqual((await c.cart()).items,{D9102:1});
+  assert.equal((await c.confirm(receipt)).status,'STALE_PREVIEW');
+});
 test('Memory 1 · five turns preserve choices, allergy and a ₹300 total cap',async()=>{
   let calls=0;
   const root=await serve(mock(async(m,s)=>{calls++;return fixture.plan(m,s);}));
@@ -506,7 +650,8 @@ test('Walkthrough 06 · ₹2004 requires a distinct challenge first',async()=>{
 });
 test('Walkthrough 07 · new allergy after a proposal invalidates its open receipt',async()=>{
   const c=await client();await c.turn('add D9103');
-  const id=await c.review();await c.turn('no peanuts');
+  const id=await c.review();await c.turn('show biryani under ₹250');
+  assert.equal((await c.cart()).status,'ok');await c.turn('no peanuts');
   assert.equal((await c.confirm(id)).status,'STALE_PREVIEW');
   const other=await client();await other.turn('order veg dum biryani');
   const preview=await other.review();await other.turn('under ₹90');

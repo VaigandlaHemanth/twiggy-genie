@@ -8,17 +8,19 @@ const conditions=z.object({temperature_2m:z.number().finite(),weather_code:z.num
 type Conditions=z.infer<typeof conditions>;
 const localHour=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',hourCycle:'h23'});
 
-export function weatherClient(send:typeof fetch=fetch){
+export function weatherClient(send:typeof fetch=fetch,clock=Date.now){
   const cache=new Map<string,{until:number;value:Promise<Conditions|undefined>}>();
   return (city:Profile['city'])=>{
     const prior=cache.get(city);
-    if(prior&&prior.until>Date.now()) return prior.value;
+    if(prior&&prior.until>clock()) return prior.value;
     const [lat,lon]=cityAnchors[city];
     const url='https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lon+'&current=temperature_2m,weather_code';
     const value=send(url,{signal:AbortSignal.timeout(1500),redirect:'error'})
       .then(async r=>r.ok?conditions.safeParse((await r.json()).current).data:undefined)
       .catch(()=>undefined);
-    cache.set(city,{until:Date.now()+1200000,value});
+    const entry={until:clock()+1200000,value};
+    cache.set(city,entry);
+    void value.then(data=>{if(!data) entry.until=clock()+30000;});
     return value;
   };
 }

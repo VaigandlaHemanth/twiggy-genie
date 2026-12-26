@@ -8,7 +8,7 @@ import {requestOrigin} from './hosting.js';
 
 export async function serveMcp(db:Db,actor:Actor,req:Request,res:Response){
   const handler=createMcpHandler(()=>{
-    const server=new McpServer({name:'twiggy-genie-starter',version:'0.1.0'});
+    const server=new McpServer({name:'twiggy-genie',version:'1.0.0'});
     server.registerTool(menuTool.name,{
       description:menuTool.description,inputSchema:menuTool.inputSchema,outputSchema:menuTool.outputSchema,
       annotations:{readOnlyHint:true,openWorldHint:false},
@@ -18,7 +18,9 @@ export async function serveMcp(db:Db,actor:Actor,req:Request,res:Response){
     });
     for(const tool of commerceTools) server.registerTool(tool.name,{
       description:tool.description,inputSchema:tool.inputSchema,outputSchema:tool.outputSchema,
-      annotations:{readOnlyHint:tool.readOnly??false,openWorldHint:false},
+      annotations:{readOnlyHint:tool.readOnly??false,openWorldHint:false,
+        ...(!tool.readOnly?{destructiveHint:['set_cart_item','place_order','cancel_order'].includes(tool.name),
+          idempotentHint:['place_order','cancel_order'].includes(tool.name)}:{})},
     },async(input:unknown)=>{
       const result=tool.outputSchema.parse(await tool.run(db,actor,input));
       if(actor.scope==='interactive' && tool.name==='preview_order' && result.status==='ok' && result.preview_id){

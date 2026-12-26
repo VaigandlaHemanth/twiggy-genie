@@ -2,13 +2,37 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {once} from 'node:events';
 import {request} from 'node:http';
-import {hosting} from '../src/hosting.js';
+import {hosting,httpPolicy} from '../src/hosting.js';
 import {makeApp} from '../src/app.js';
 import {openDb,migrate} from '../src/db.js';
 
 const host='twiggy-example.onrender.com';
 const env={TWIGGY_HOSTED:'1',RENDER:'true',RENDER_EXTERNAL_HOSTNAME:host,NODE_ENV:'production',
   GEMINI_API_KEY:'mock',GEMINI_MODEL:'gemini-test',DATABASE_URL:'postgresql://demo:example@ep-test.neon.tech/demo?sslmode=require'};
+test('Grader access is explicit in production and broad proxy trust is rejected',()=>{
+  assert.equal(httpPolicy({NODE_ENV:'production'}).grading,false);
+  assert.equal(httpPolicy({NODE_ENV:'production',TWIGGY_ENABLE_EVAL_TOKEN:'1'}).grading,true);
+  assert.deepEqual(httpPolicy({TWIGGY_TRUSTED_PROXIES:'127.0.0.1, ::1'}).trusted,['127.0.0.1','::1']);
+  for(const value of ['true','1','0.0.0.0/0','::/0','10.0.0.0/33']) assert.throws(()=>httpPolicy({TWIGGY_TRUSTED_PROXIES:value}));
+});
+test('Grader route respects the switch and separates clients only through trusted peers',async t=>{
+  const db=await openDb();await migrate(db);t.after(async()=>db.close());
+  const run=async(grading:boolean,trusted:string[])=>{
+    const app=makeApp(db,{seconds:600,perSource:1,total:10},undefined,undefined,hosting(env).origin,undefined,{grading,trusted});
+    const s=app.listen(0,'127.0.0.1');await once(s,'listening');
+    t.after(()=>{s.closeAllConnections();s.close();});
+    const port=(s.address() as {port:number}).port;
+    return (ip:string)=>new Promise<number>((resolve,reject)=>{
+      const req=request({host:'127.0.0.1',port,path:'/api/eval/token',method:'POST',
+        headers:{host,'x-forwarded-for':ip,'content-type':'application/json'}},res=>{res.resume();resolve(res.statusCode!);});
+      req.on('error',reject);req.end(JSON.stringify({city:'Delhi',diet:'veg',budget:300,allergens:[]}));
+    });
+  };
+  const disabled=await run(false,[]);assert.equal(await disabled('192.0.2.1'),404);
+  const direct=await run(true,[]);assert.equal(await direct('192.0.2.1'),201);assert.equal(await direct('192.0.2.2'),429);
+  const proxy=await run(true,['127.0.0.1']);
+  assert.equal(await proxy('192.0.2.1'),201);assert.equal(await proxy('192.0.2.1'),429);assert.equal(await proxy('192.0.2.2'),201);
+});
 test('hosted mode requires a Render hostname, Neon and Gemini, with loopback by default',()=>{
   assert.equal(hosting({}).bind,'127.0.0.1');
   const config=hosting(env);

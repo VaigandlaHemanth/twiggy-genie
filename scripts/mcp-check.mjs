@@ -18,6 +18,11 @@ try{
   const {tools}=await client.listTools();
   const names=['search_restaurants','get_menu','add_to_cart','view_cart','preview_order','place_order','track_order','cancel_order'];
   for(const name of names) assert(tools.some(x=>x.name===name),name);
+  const hints=name=>tools.find(t=>t.name===name)?.annotations;
+  assert.equal(hints('set_cart_item')?.destructiveHint,true);
+  assert.equal(hints('add_to_cart')?.idempotentHint,false);
+  assert.equal(hints('cancel_order')?.idempotentHint,true);
+  assert.equal(hints('place_order')?.destructiveHint,true);
   async function call(name,args={}){
     const result=await client.callTool({name,arguments:args});
     assert(!result.isError,name);

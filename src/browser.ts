@@ -6,7 +6,7 @@ import {browserProfile} from './catalogue.js';
 import {changeCart,approveInput,confirmCheckout,showPreview} from './commerce.js';
 import type {Db} from './db.js';
 import {commerceTools,menuTool} from './tools.js';
-import {requestOrigin} from './hosting.js';
+import {requestSource,requestOrigin} from './hosting.js';
 import {credentials,hashPassword,matchesPassword} from './passwords.js';
 
 import {orderHistory} from './orders.js';
@@ -73,10 +73,18 @@ export function browserRoutes(db:Db,features=featureFlags()){
   });
   // Local demo limits are separate from the grader's database quota.
   const attempts=new Map<string,number>();
-  let windowEnd=0;
+  let windowEnd=0,activePasswords=0;
+  // Count the actual work until it settles, even if the client disconnects.
+  async function passwordWork<T>(res:Response,work:()=>Promise<T>){
+    if(activePasswords>=2){
+      res.set('Retry-After','2').status(429).json({error:'LOGIN_BUSY'});return;
+    }
+    activePasswords++;
+    try{return await work();}finally{activePasswords--;}
+  }
   router.post(['/signup','/login'],(req,res,next)=>{
     if(Date.now()>=windowEnd){attempts.clear();windowEnd=Date.now()+60000;}
-    const source=req.socket.remoteAddress??'local';
+    const source=requestSource(req);
     const count=(attempts.get(source)??0)+1;
     attempts.set(source,count);
     if(count>20){res.status(429).json({error:'TRY_AGAIN_LATER'});return;}
@@ -86,7 +94,8 @@ export function browserRoutes(db:Db,features=featureFlags()){
     const input=signupSchema.safeParse(req.body);
     if(!input.success){res.status(400).json({error:'INVALID_PROFILE'});return;}
     const {profile,address,email,password}=input.data;
-    const id=randomUUID(),passwordHash=await hashPassword(password);
+    const id=randomUUID(),passwordHash=await passwordWork(res,()=>hashPassword(password));
+    if(!passwordHash) return;
     // One statement so a concurrent duplicate email cannot leave an orphan profile.
     try{
       await db.query(`WITH created AS (
@@ -105,7 +114,8 @@ export function browserRoutes(db:Db,features=featureFlags()){
     res.status(201).json({profile,address,display_name:input.data.display_name});
   });
   router.post('/login',async(req,res)=>{
-    const user=await loginAccount(db,req.body);
+    const user=await passwordWork(res,()=>loginAccount(db,req.body));
+    if(res.headersSent) return;
     if(!user){res.status(401).json({error:'INVALID_LOGIN'});return;}
     await signIn(db,user.id,res);
     res.json({profile:user.profile});
@@ -132,7 +142,7 @@ export function browserRoutes(db:Db,features=featureFlags()){
   router.use('/saved',savedRoutes(db));
   router.post('/cart/change',async(req,res)=>{
     const actor=await shoppingActor(db,res.locals.actor,sessionKey(req));
-    const result=await changeCart(db,actor,req.body);
+    const result=await changeCart(db,actor,req.body,res.locals.actor.profile);
     res.status(result.status==='ok'?200:409).json(result);
   });
   router.get('/features',(_req,res)=>{res.json(features);});
@@ -190,7 +200,7 @@ export function browserRoutes(db:Db,features=featureFlags()){
     if(!tool||tool.name==='place_order'||!tool.inputSchema.safeParse(req.body).success){
       res.status(400).json({error:'INVALID_ACTION'});return;
     }
-    const result=tool.outputSchema.parse(await tool.run(db,actor,req.body));
+    const result=tool.outputSchema.parse(await tool.run(db,tool.name==='view_cart'?res.locals.actor:actor,req.body));
     // A cart that no longer qualifies has no quote. Keep its removal buttons readable.
     if(tool.name==='view_cart'&&'items' in result&&result.items&&!result.quote){
       const ids=Object.keys(result.items);

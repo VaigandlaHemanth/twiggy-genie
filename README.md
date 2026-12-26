@@ -25,6 +25,12 @@ Use the heart on a restaurant card to save it under **Account → Favourites**. 
 
 **Ask Genie** opens first. The examples fill an editable prompt. Choose **Search** to browse by name. Select a variant to see its price, timing and listed allergens. **Undo** reverses the most recent personal cart edit while the prompt is visible. A later cart change invalidates it. **Order again** restores a previous order into an empty cart after checking current prices, availability and preferences. **Review your order** still requires explicit approval. Track the simulated stages under **Latest order**.
 
+## Search and checkout after the review
+
+Try “Show veg biryani under ₹200” in Hyderabad with an empty cart and a higher saved budget. When one search limit blocks a match, Genie can show the smallest extra amount or time needed. Choosing a suggestion runs another search. It never adds food or relaxes a saved limit. Browsing leaves existing receipts intact. Explicit cart constraints after adding an item still invalidate an older approval.
+
+Group menus show the viewer's own preferences. Adding a dish and checking out still require compatibility with everyone. A rejected edit could let someone infer a preference. The app does not promise complete privacy. A host can remove a guest, including their items, which also disables the current invite and invalidates old receipts.
+
 ## Try the hosted app
 
 The first visit may take a minute while the free service wakes up. Create a demo account with a unique example email, a new password of at least 12 characters and a fictional delivery address. No email verification or password reset is available. The simulated ETA uses the selected city's centre. Avoid entering real personal details in the app or chat.
@@ -84,6 +90,8 @@ The evaluation runner creates a disposable browser account per intent and uses H
 
 ## MCP
 
+The server exposes nine tools, including the eight required for assessment and a `set_cart_item` helper. The standalone SDK check calls the eight required tools and verifies the helper's metadata. In production enable `TWIGGY_ENABLE_EVAL_TOKEN=1` only for the grading window. See [Deployment](DEPLOYMENT.md).
+
 Use Streamable HTTP at http://127.0.0.1:3000/mcp with Authorization: Bearer followed by a space and the token. MCP_ALLOWED_ORIGINS accepts comma-separated exact browser origins for an Inspector client. The standalone script uses the official SDK. On an authorized deployment, node scripts/mcp-check.mjs https://your-host runs all eight tools on an isolated simulated grader account, including order creation and cancellation.
 
 POST /api/eval/token accepts JSON such as `{"diet":"veg","allergens":["peanut"],"city":"Hyderabad","budget":300}` and returns only a two-hour token for a new isolated grader account. Use search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order and cancel_order. set_cart_item is an extra helper with zero for removal. Prices use paise, profile budgets use rupees.
@@ -98,7 +106,7 @@ Live evaluations keep one provider request per approved slot at most. Reports di
 
 ### Local integration results on 26 December 2026
 
-The redesigned branch passed 118 of 118 automated checks with PostgreSQL 17.12 and PGlite. Six new scenarios exposed issues in the saved version. They now pass for chat filters during manual ordering, cart totals across edits, cancellation requests, spoken quantities, price questions and group joins with no remaining budget. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked independent accounts, shared cart edits across 19 eligible Hyderabad listings, host checkout, dish variants, undo, reordering, saved addresses, favourites, simulated speech events and widths from 320 through 1280 pixels.
+Before the audit fixes, commit 1dbfcd6 passed 118 of 118 automated checks with PostgreSQL 17.12 and PGlite. Six new scenarios exposed issues in the saved version. They now pass for chat filters during manual ordering, cart totals across edits, cancellation requests, spoken quantities, price questions and group joins with no remaining budget. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked independent accounts, shared cart edits across 19 eligible Hyderabad listings, host checkout, dish variants, undo, reordering, saved addresses, favourites, simulated speech events and widths from 320 through 1280 pixels.
 
 The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 16 ms median and 27 ms p95 in a run alongside other tests. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 

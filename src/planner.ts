@@ -19,7 +19,9 @@ export type Planner={mode:'fixture'|'gemini'; model:string; singleAttempt?:boole
 
 // Narrow deterministic parser for exercising the same execution path without a provider.
 export function explicitRules(message:string):Partial<Plan>{
-  const m=message.toLowerCase();
+  const m=message.toLowerCase()
+    .replace(/\b(?:not|never|no longer) (?:an? )?(?:allergic to|vegetarian|veg|jain)\b/g,'')
+    .replace(/\b(?:no|not|without|avoid) spicy\b/g,'');
   const cap=m.match(/(?:under|within|budget(?: of)?|up to|below|max(?:imum)?)\s*₹?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))/);
   const eta=m.match(/\b(\d+)\s*min/);
   const exclusions=m.replace(/\b(?:no|without|avoid|allergic to|exclude) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)(?:(?:,\s*| (?:and|or|aur) )(?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish))+/g,

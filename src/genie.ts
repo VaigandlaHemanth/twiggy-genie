@@ -1,6 +1,6 @@
 import type {Db} from './db.js';
 import type {Actor} from './auth.js';
-import {tighten,type Profile,type searchOutput} from './catalogue.js';
+import {tighten,dishMatches,matchesOrderName,nearMisses,type Profile,type searchOutput} from './catalogue.js';
 import {commerceTools,menuTool} from './tools.js';
 import type {Context} from './conversation.js';
 import {applyLines,tightenCart} from './commerce.js';
@@ -45,21 +45,26 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
   if(literal.max_eta_minutes!==undefined&&(literal.max_eta_minutes<1||literal.max_eta_minutes>240)){
     return yield* finish('clarify','What delivery limit between 1 and 240 minutes should I use?');
   }
-  const profile=tighten(tighten(state.profile,plan),literal);
-  state.profile=profile;
-  const constrained={...actor,profile};
-  const newLimit=literal.allergens?.length||literal.diet||literal.budget!==undefined||literal.max_eta_minutes;
-  if((plan.action==='search'||plan.action==='menu')&&newLimit&&state.version){
-    const safe=await tightenCart(db,actor,profile);
-    if(safe!=='ok'&&safe!=='EMPTY_CART') return yield* finish('refusal','Your cart needs review. Remove any incompatible dishes before checkout.');
-    const [updated]=await db.query<{version:number}>('SELECT version FROM carts WHERE user_id=$1',[actor.id]);
-    if(updated) state.version=updated.version;
-  }
   const count=message.match(/^\s*(?:please\s+)?(?:order|add|get me|bring me)\s+(\d+)\s+[a-z]/i);
   const forTwo=(plan.action==='search'||plan.action==='propose')&&
     /\bfor (?:two|2)(?: (?:people|persons?|of us))?[.! ]*$/i.test(message);
   const quantity=count?Number(count[1]):forTwo?2:plan.quantity??1;
   if(count && (quantity<1 || quantity>10)) return yield* finish('clarify','How many portions would you like, from 1 to 10?');
+
+  // Search limits can be revised independently. A profile or committed cart
+  // remains a hard ceiling. Preview and quantity edits use the actual cart.
+  const browsing=plan.action==='search'||plan.action==='menu';
+  const base={...(['preview','set'].includes(plan.action)?ctx.committed:state.profile)};
+  if(browsing&&literal.budget!==undefined) base.budget=ctx.committed.budget;
+  if(browsing&&literal.max_eta_minutes!==undefined) base.max_eta_minutes=ctx.committed.max_eta_minutes;
+  if(literal.budget!==undefined&&/\d\s*(?:each|per (?:person|portion|item))\b/.test(message)){
+    if(plan.items||quantity<2) return yield* finish('clarify','How many portions should I check against that price?');
+    literal.budget=Math.round(literal.budget*100)*quantity/100;
+    plan.budget=literal.budget;
+  }
+  const profile=tighten(tighten(base,plan),literal);
+  if(browsing||plan.action==='add'||plan.action==='propose') state.profile=profile;
+  const constrained={...actor,profile};
   if(/\b(?:show|browse|compare|find|list|do not|don't|never)\b|\?/.test(message)&&['set','add'].includes(plan.action)){
     return yield* finish('clarify','Which items would you like to browse? Your cart is unchanged.');
   }
@@ -86,11 +91,11 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
       yield {type:'tool_result',tool:menuTool.name,result:menu};
       if(!menu.restaurant?.is_open) return yield* finish('refusal','This restaurant is unavailable.');
       state.choices=menu.dishes.map(d=>d.id);state.query={restaurant_id:restaurant};
-      state.restaurants=undefined;state.selected=undefined;
+      state.restaurants=undefined;state.selected=undefined;state.quantity=undefined;
     }
     for(const item of plan.items){
       const phrase=item.dish.toLowerCase();
-      const matches=menu?menu.dishes.filter(d=>d.name.toLowerCase().includes(phrase)&&d.spice_level>=(plan.min_spice??0)):
+      const matches=menu?menu.dishes.filter(d=>dishMatches(d.name,phrase)&&d.spice_level>=(plan.min_spice??0)):
         ((yield* call(db,constrained,'search_restaurants',{dish:item.dish,limit:20,min_spice:plan.min_spice})) as z.infer<typeof searchOutput>).restaurants.flatMap(r=>r.dishes);
       if(!matches.length) return yield* finish('refusal','One of the dishes is unavailable under your preferences. Your cart is unchanged.');
       const exact=matches.filter(d=>d.name.toLowerCase()===item.dish.toLowerCase());
@@ -136,7 +141,7 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
     const result=await menuTool.invoke(db,constrained,args);
     yield {type:'tool_result',tool:menuTool.name,result};
     state.choices=result.dishes.map(d=>d.id);state.query={restaurant_id:id};
-    state.restaurants=undefined;state.selected=undefined;
+    state.restaurants=undefined;state.selected=undefined;state.quantity=undefined;
     return yield* finish('results',result.restaurant?.is_open?result.dishes.length+' matching dishes.':'No available menu in your city for that restaurant.');
   }
   if(plan.action==='track'){
@@ -160,19 +165,30 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
       max_eta_minutes:profile.max_eta_minutes,min_spice:Math.max(plan.min_spice??0,literal.min_spice??0),limit:10};
     const result=(yield* call(db,constrained,'search_restaurants',args)) as z.infer<typeof searchOutput>;
     state.choices=result.restaurants.flatMap(r=>r.dishes.map(d=>d.id));
-    state.restaurants=undefined;state.selected=undefined;
+    state.restaurants=undefined;state.selected=undefined;state.quantity=undefined;
     state.query={dish:plan.dish,cuisine:plan.cuisine,restaurant_name:plan.restaurant_name,min_spice:args.min_spice};
     // A partial match such as "Mini" must not outrank the requested full dish name.
     const exact=plan.dish?.toLowerCase();
     const match=(exact?result.restaurants.flatMap(r=>r.dishes).find(d=>d.name.toLowerCase()===exact):undefined)
       ??result.restaurants[0]?.dishes[0];
     if(!match){
+      if(browsing&&!ctx.hasCart&&quantity===1){
+        const options=await nearMisses(db,ctx.committed,profile,args);
+        if(options.length){
+          yield {type:'text_delta',text:'No exact match. '+options.map(o=>o.text).join(' ')+' Change one search limit?',options};
+          yield {type:'turn_end',outcome:'refusal'};
+          return;
+        }
+      }
       const alternate=(yield* call(db,constrained,'search_restaurants',{max_price_paise:args.max_price_paise,limit:1})) as z.infer<typeof searchOutput>;
       const alt=alternate.restaurants[0]?.dishes[0];
       return yield* finish('refusal',alt?'No exact match. Would '+alt.name+' at ₹'+alt.price_paise/100+' each work instead?':
         'No matching meal fits these constraints. Would a different budget or delivery time work?');
     }
     if(plan.action==='search') return yield* finish('results','Matching restaurants are below. Select a dish to add it.');
+    if(exact&&!matchesOrderName(match.name,exact)){
+      return yield* finish('clarify','I found '+match.name+'. Would you like this option? Your cart is unchanged.');
+    }
     dishId=match.id;
   }
   if(plan.action==='set'){
@@ -183,6 +199,7 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
   }
   if(plan.action==='preview'){
     const status=await tightenCart(db,actor,profile);
+    if(status!=='CART_CONFLICT'&&status!=='EMPTY_CART') state.profile=profile;
     if(status!=='ok') return yield* finish('refusal',status==='EMPTY_CART'?failed(status):'Your cart needs review. Check the new limits and remove any incompatible dishes.');
   }else{
     if(!dishId || (!ctx.reference&&plan.action==='add'&&!message.toUpperCase().includes(dishId)) ||

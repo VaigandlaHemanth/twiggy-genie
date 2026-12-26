@@ -147,6 +147,15 @@ try{
   assert.equal(await member.locator('#body .profileLinks button').count(),0);
   await host.locator('.checks').getByText(/1 joined/).waitFor();
   await host.locator('.groupLines').getByText(/1 ×/).waitFor();
+  const rejoin=await host.getByLabel('Invitation link').inputValue();
+  await click(member,'Join with a link');await member.getByLabel('Invitation link').fill(rejoin);
+  await click(member,'Join group');await heading(member,'Group order');
+  const remove=host.getByRole('button',{name:'Remove Guest 1'});
+  await remove.waitFor();host.once('dialog',d=>d.accept());await remove.click();
+  await host.locator('.checks').getByText(/1 joined/).waitFor();
+  await host.locator('.groupLines').getByText(/1 ×/).waitFor();
+  assert.equal(await host.getByLabel('Invitation link').count(),0);
+  await click(member,'Close');
   host.once('dialog',d=>d.accept());await click(host,'Close group');await heading(host,'Group orders');
   assert.equal(await host.locator('#body .profileLinks button').count(),0);
   assert.equal(await host.locator('#count').innerText(),'2 items');

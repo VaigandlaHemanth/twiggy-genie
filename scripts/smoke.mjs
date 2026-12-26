@@ -48,7 +48,15 @@ try{
   assert.match(await page.locator('#greeting').innerText(),/Asha/);
   await page.locator('#prompts .example').first().click();
   assert.match(await page.locator('#chat input').inputValue(),/300/);
-  await page.locator('#chat input').fill('');
+  await page.locator('#chat input').fill('Show veg biryani under ₹200');
+  await click('Send');
+  const alternative=page.locator('#choices button').filter({hasText:/Try ₹/}).first();
+  await alternative.waitFor();
+  assert.match(await page.locator('#trace').innerText(),/₹\d+ more/);
+  if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/near-miss.png'});
+  await alternative.click();
+  await page.locator('#choices button').filter({hasText:/^1\./}).first().waitFor();
+  assert.equal(await page.locator('#cart .quantity.actions').count(),0);
   await page.locator('#chat input').fill('Show biryani under ₹300 without dairy');
   await click('Send');
   await page.locator('#limits').getByText(/Avoiding Dairy/).waitFor();

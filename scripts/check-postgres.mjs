@@ -72,7 +72,10 @@ try{
     if(!version.startsWith('17.12')) throw Error('Unexpected server version '+version);
     await client.query('CREATE DATABASE twiggy_verify');
   }finally{await client.end();}
-  const title='PostgreSQL '+version+' on loopback, fresh test database, '+new Date().toISOString();
+  const git=(...args)=>spawnSync('git',args,{encoding:'utf8',windowsHide:true}).stdout?.trim();
+  const revision=git('rev-parse','HEAD')||'unknown';
+  const dirty=git('status','--porcelain')?' (working tree changed)':'';
+  const title='Source '+revision+dirty+'\nPostgreSQL '+version+' on loopback, fresh test database, '+new Date().toISOString();
   console.log(title+'\nRunning npm test. The checkout, commerce tools and race suites use PostgreSQL.');
   const npm=process.env.npm_execpath||join(dirname(process.execPath),'node_modules','npm','bin','npm-cli.js');
   const result=spawnSync(process.execPath,[npm,'test'],{encoding:'utf8',windowsHide:true,

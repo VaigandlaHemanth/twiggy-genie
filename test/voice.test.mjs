@@ -12,7 +12,7 @@ function screen(mic=true){
       abort(){current=null;}
     }:undefined,
     SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
-    speechSynthesis:{cancel(){},speak(item){spoken.push(item.text);}}
+    speechSynthesis:{cancel(){},speak(item){spoken.push(item.text);spoken.lang=item.lang;}}
   };
   const voice=voiceControls({$,host});
   return {$,voice,spoken,start(){ $('mic').onclick();return current;}};
@@ -33,9 +33,9 @@ test('Voice 3 · Hindi transcript is editable, even for a spoken confirmation',(
   assert.match($('voiceStatus').textContent,/Check/);
 });
 test('Voice 4 · speech is opt-in, includes actual total and stops on reset',()=>{
-  const {$,voice,spoken}=screen();
+  const {$,voice,spoken}=screen();$('lang').value='hi-IN';
   voice.respond('Review.',{lines:[{name:'Idli',quantity:2}],total_paise:16000});
-  assert.equal(spoken.length,0);$('audio').onclick();assert.match(spoken[0],/2 times Idli.*160 rupees/);
+  assert.equal(spoken.length,0);$('audio').onclick();assert.equal(spoken.lang,'hi-IN');assert.match(spoken[0],/2 times Idli.*160 rupees/);
   $('audio').onclick();voice.respond('Muted');assert.equal(spoken.length,1);
   voice.reset();$('replay').onclick();assert.equal(spoken.length,1);
 });

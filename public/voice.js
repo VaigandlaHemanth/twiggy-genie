@@ -27,7 +27,7 @@ export function voiceControls({$,host=window}){
     if(!last||audio.disabled) return;
     speaker.cancel();
     const utterance=new host.SpeechSynthesisUtterance(last);
-    utterance.lang='en-IN';
+    utterance.lang=lang.value||'en-IN';
     utterance.onerror=e=>{
       if(!['canceled','interrupted'].includes(e.error)) status.textContent='Audio unavailable. The reply is shown below.';
     };

@@ -109,13 +109,23 @@ export function groupControls({$,api,el,row,modal,button,run,money,restaurants,c
     const list=el('section',undefined,'participants');
     list.append(el('h3','People'));
     let number=0;
-    for(const p of data.participants){
+    for(const [participant,p] of data.participants.entries()){
       const guest=p.host?'Host':'Guest '+(++number);
       const line=el('div',undefined,'member');
       const avatar=el('span',p.host?'H':'G'+number,'miniAvatar');
       const detail=el('div');
       detail.append(el('strong',p.me?guest+' · You':guest),el('small',p.quantity===1?'1 item':p.quantity+' items'));
       line.append(avatar,detail,el('strong',money(p.subtotal_paise)));
+      if(data.host&&!p.host){
+        const remove=button('Remove',()=>mutate(data,async()=>{
+          if(!confirm('Remove '+guest+' and their dishes? This also disables the current invitation link.')) return;
+          const result=await api('groups/'+data.id+'/remove',{version:data.version,participant});
+          link=null;
+          if(active===data) render(result);
+        }),'textAction');
+        remove.setAttribute('aria-label','Remove '+guest);
+        line.append(remove);
+      }
       list.append(line);
     }
     return list;
@@ -162,7 +172,9 @@ export function groupControls({$,api,el,row,modal,button,run,money,restaurants,c
       select.onchange();
       const add=button('Add mine',()=>edit(select.value,(data.lines.find(l=>l.id===select.value)?.mine??0)+1),'dark');
       const picker=el('div',undefined,'groupPicker');
-      picker.append(row(el('strong','Your dish'),price),select,info,add);controls.append(picker);
+      picker.append(row(el('strong','Your dish'),price),select,info,add);
+      if(data.count>1) picker.append(el('small','Your menu follows your preferences. Each addition must also fit the group’s limits.'));
+      controls.append(picker);
     }else if(!data.conflict){
       controls.append(el('p','No more dishes fit the preferences, budget or quantity limits. Remove an item or try another group.','note'));
     }

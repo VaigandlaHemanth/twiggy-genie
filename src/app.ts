@@ -13,17 +13,18 @@ import {fixture,type Planner} from './planner.js';
 import {defaultChatLimits,defaultTokenLimits,reserveChatSlot,reserveTokenSlot,type ChatLimits,type TokenLimits} from './token-limits.js';
 import {serveMcp} from './mcp.js';
 import {browserActor,browserRoutes,sessionKey,featureFlags} from './browser.js';
-import {requestOrigin} from './hosting.js';
+import {httpPolicy,requestOrigin,requestSource} from './hosting.js';
 const chatInput=z.object({message:z.string().trim().min(1).max(500)}).strict();
 
 export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Planner=fixture,
   chatLimits:ChatLimits|undefined=process.env.NODE_ENV==='production'?defaultChatLimits:undefined,
-  publicOrigin?:string,features=featureFlags()) {
+  publicOrigin?:string,features=featureFlags(),policy=httpPolicy()) {
   for(const n of [limits.seconds,limits.perSource,limits.total,...(chatLimits?[chatLimits.perAccount,chatLimits.perMinute,chatLimits.perDay]:[])]){
     if(!Number.isSafeInteger(n)||n<1) throw new Error('Invalid request limit');
   }
   const app=express();
   app.locals.publicOrigin=publicOrigin;
+  if(publicOrigin&&policy.trusted.length) app.set('trust proxy',policy.trusted);
   const publicHost=publicOrigin?new URL(publicOrigin).host:null;
   app.disable('x-powered-by');
   const json=express.json({limit:'16kb'});
@@ -46,10 +47,10 @@ export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Plan
     return actor;
   }
   app.get('/healthz',async(_req,res)=>{await db.query('SELECT 1');res.json({status:'ok',mode:planner.mode});});
-  app.post('/api/eval/token',json,async(req,res)=>{
+  if(policy.grading) app.post('/api/eval/token',json,async(req,res)=>{
     const p=profileSchema.safeParse(req.body);
     if(!p.success){res.status(400).json({error:'INVALID_PROFILE',fields:p.error.issues.map(i=>i.path.join('.'))});return;}
-    const slot=await reserveTokenSlot(db,req.socket.remoteAddress??'unknown',limits);
+    const slot=await reserveTokenSlot(db,requestSource(req),limits);
     if(!slot.allowed){
       res.setHeader('Retry-After',String(slot.retryAfter));
       res.status(429).json({error:'TOKEN_RATE_LIMIT'});

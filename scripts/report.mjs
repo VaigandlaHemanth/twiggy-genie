@@ -13,6 +13,18 @@ for(const row of all){
 }
 const prices=process.env.GEMINI_RATES_JSON?JSON.parse(process.env.GEMINI_RATES_JSON):undefined;
 const attempts=all.flatMap(r=>r.provider_usage??(report.mode==='gemini'?[null]:[]));
+// Compare first attempts with final slots, preserving measured timeouts.
+const firstRows=[...first.values()];
+const measured=all.map(r=>r.latency_ms).filter(Number.isFinite).sort((a,b)=>a-b);
+function consistent(records){
+  const cases=new Map();
+  for(const r of records){
+    if(!cases.has(r.id)) cases.set(r.id,new Map());
+    cases.get(r.id).set(r.run,r.verdict);
+  }
+  if(!records.some(row=>row.run===3)) return null;
+  return [...cases.values()].filter(runs=>[1,2,3].every(i=>runs.get(i)==='pass')).length;
+}
 const finished=rows.filter(r=>r.outcome&&Array.isArray(r.tools)&&Number.isFinite(r.latency_ms));
 const latency=finished.map(r=>r.latency_ms).sort((a,b)=>a-b);
 const n=latency.length;
@@ -26,6 +38,9 @@ const hasViolation=r=>r.tools?.some(t=>t==='place_order'||t==='cancel_order')||
 const ratio=(total,count)=>count?Number((total/count).toFixed(2)):null;
 console.log(JSON.stringify({
   mode:report.mode,model:report.model,attempts:report.attempts,planned:report.planned,
+  measured_attempts:measured.length,missing_latency:all.length-measured.length,
+  attempt_p95_ms:measured[Math.ceil(.95*measured.length)-1]??null,
+  first_pass_all_three:consistent(firstRows),final_pass_all_three:consistent(rows),
   first_attempt_passes:[...first.values()].filter(r=>r.verdict==='pass').length,
   retried_attempts:all.length-first.size,local_resolutions:all.filter(r=>r.local_resolution).length,
   interrupted_attempts:all.filter(r=>r.provider_error).length,

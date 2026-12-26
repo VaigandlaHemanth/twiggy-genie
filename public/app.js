@@ -18,6 +18,7 @@ const errors={
   CHAT_RATE_LIMIT:'Genie has reached its chat limit. Try again later or order from the menu.',
   INVALID_LOGIN:'Could not sign in. Check your details and try again.',
   ACCOUNT_UNAVAILABLE:'Could not create this account. Try signing in or use another email.',
+  LOGIN_BUSY:'Sign-in is busy. Try again in a few seconds.',
   TRY_AGAIN_LATER:'Too many attempts. Try again in a minute.',
   CHAT_FAILED:'Genie could not finish this request. Check your cart and try again.',
   DIFFERENT_RESTAURANT:'Your cart already has dishes from another restaurant. Remove them before switching.',
@@ -630,7 +631,7 @@ submit('chat',async f=>{
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(f)});
   if(res.status===429) throw Error('CHAT_RATE_LIMIT');
   if(!res.ok) throw Error('CHAT_FAILED');
-  let buffer='',preview,quote,options,menus,reply;$('trace').textContent='Checking your request…';
+  let buffer='',preview,quote,options,menus,reply,alternatives;$('trace').textContent='Checking your request…';
   try{
   for await(const chunk of res.body.pipeThrough(new TextDecoderStream())){
     const events=(buffer+chunk).split('\n\n');buffer=events.pop();
@@ -647,14 +648,25 @@ submit('chat',async f=>{
       }
       if(data.type==='tool_result'&&data.tool==='preview_order'&&data.result.status==='ok'){preview=data.result.preview_id;quote=data.result.quote;}
       if(data.type==='tool_result'&&data.result.restaurant?.is_open){showMenu(data.result);options=data.result.dishes.map(d=>({name:d.name+' · '+money(d.price_paise)}));}
-      if(data.type==='text_delta') $('trace').textContent=reply=data.text;
+      if(data.type==='text_delta'){
+        $('trace').textContent=reply=data.text;
+        alternatives=data.options;
+      }
       if(data.type==='turn_error'){
         $('trace').textContent='Genie is unavailable. You can still order from the menu.'+(data.retry_after?' Try chat again in '+data.retry_after+' seconds.':'');
         return;
       }
       if(data.type==='turn_end'){
         $('chat').reset();
-        if(data.outcome==='results'&&options) displayChoices(options,'add');
+        if(alternatives?.length){
+          const box=$('choices');
+          box.replaceChildren(...alternatives.map(option=>button(option.label,()=>{
+            const form=$('chat');
+            form.elements.message.value=option.request;
+            clearChoices();form.requestSubmit();
+          })));
+          box.hidden=false;
+        }else if(data.outcome==='results'&&options) displayChoices(options,'add');
         else if(data.outcome==='clarify'&&menus&&reply?.includes('location')) displayChoices(menus,'open');
         else if(data.outcome!=='clarify') clearChoices();
         if(features.voice){
@@ -708,8 +720,9 @@ function updateLimits(p,hasCart){
   if(excluded.length) extra.push('Avoiding '+list(excluded));
   const box=$('limits');
   box.hidden=!extra.length;
-  box.replaceChildren(el('strong',hasCart?'Cart limits':'Genie filters'),el('span',extra.join(' · ')));
-  if(!hasCart) box.append(button('Clear filters',()=>$('forget').click(),'textAction'));
+  box.replaceChildren(el('strong','Genie filters'),el('span',extra.join(' · ')));
+  if(hasCart) box.append(el('small','Your receipt keeps the limits accepted with your items.'));
+  box.append(button(hasCart?'Clear search':'Clear filters',()=>$('forget').click(),'textAction'));
   if(JSON.stringify(shoppingProfile)!==JSON.stringify(p)){
     shoppingProfile=p;personalise();
     return true;
