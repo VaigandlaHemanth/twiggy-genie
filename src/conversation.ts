@@ -1,7 +1,6 @@
 import type {Db} from './db.js';
 import type {Actor} from './auth.js';
 import {tighten,type Profile} from './catalogue.js';
-import {loadCart} from './commerce.js';
 import {explicitRules,type Plan} from './planner.js';
 
 type Query=Pick<Plan,'dish'|'cuisine'|'restaurant_name'|'min_spice'|'restaurant_id'>;
@@ -33,14 +32,32 @@ export function normalize(message:string){
       (_,w:string)=>'add the '+(w.startsWith('p')?'first':w.startsWith('d')?'second':'third')+' one')
     .replace(/^mujhe\s+/,'').replace(/\s+(chahiye|mangwa do|de do|order karo)$/,'')
     .replace(/^(ek|do|teen|chaar|paanch)\s+(?!(?:not|you|we|i|they)\b)/,(_,w:string)=>'order '+words[w]+' ')
+    .replace(/^(please )?(order|add|get me|bring me) (one|two|three|four|five|six|seven|eight|nine|ten)\b/,
+      (_,please,verb,n)=>(please??'')+verb+' '+words[n])
+    .replace(/\bbiryanis\b/g,'biryani')
     .replace(/\s+/g,' ').trim();
 }
 const choiceNumbers=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
 const stale='Which option do you mean? Refresh the choices or open the current cart.';
+// Accept only complete browse requests. Unknown qualifiers need the planner.
+// Parse the suffixes in reverse order so an unmatched word cannot disappear.
+function localBrowse(message:string,filters:Partial<Plan>):Plan|undefined{
+  const request=message
+    .replace(/ (?:without|no|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)$/,'')
+    .replace(/ within \d{1,3} (?:min|minutes?)$/,'')
+    .replace(/ (?:under|below|up to) ₹?\d{1,5}(?:\.\d{1,2})?$/,'');
+  const match=request.match(/^(?:show|find|list|browse)(?: me)? (?:(?:veg|vegetarian|jain|spicy) )?(biryani|north indian|south indian|street food|chinese|seafood|healthy|desserts?|restaurants|food|dishes)$/);
+  if(!match) return;
+  const cuisine=/^(restaurants|food|dishes)$/.test(match[1])?undefined:match[1].replace(/^dessert$/,'desserts');
+  return {action:'search',cuisine,...filters};
+}
 export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   const {message:m,state}=c;
   const prior=c.turns.at(-1);
   if(c.sensitive) return;
+  if(/\b(cancel|cancellation|cancelled|refund)\b/.test(m)){
+    c.problem='To cancel, open your order and choose Cancel order before dispatch. Your cart is unchanged.';return;
+  }
   if(/\b(?:do not|don't|never|mat) (?:add|order|place|cancel)\b/.test(m)){
     c.problem='Your cart is unchanged. Would you like to browse instead?';return;
   }
@@ -82,6 +99,14 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
     return {action:'set',dish_id:c.reference,quantity:n};
   }
   const filters=explicitRules(m);
+  if(filters.max_eta_minutes!==undefined&&(filters.max_eta_minutes<1||filters.max_eta_minutes>240)){
+    c.problem='What delivery limit between 1 and 240 minutes should I use?';return;
+  }
+  if(filters.budget!==undefined&&filters.budget>100000){
+    c.problem='What budget up to ₹100,000 should I use?';return;
+  }
+  const browse=localBrowse(m,filters);
+  if(browse) return browse;
   if(!prior?.query&&state.version&&/^(?:under|within) ₹?\d+(?: minutes?)?$/.test(m)) return {action:'preview',...filters};
   if(!prior?.query&&filters.allergens?.length&&/^(?:no|without|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)$/.test(m)){
     return {action:state.version?'preview':'search',...filters};
@@ -108,16 +133,28 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   }
 }
 
-export async function prepareChat(db:Db,actor:Actor,key:string,input:string):Promise<Context>{
-  const sensitive=/(?:^|[^\w-])(?:[\w-]{43}(?![\w-])|(?:AIza|AQ\.)[\w-]{30,})/.test(input);
-  const [row]=await db.query<{turns:Turn[]}>('SELECT turns FROM chat_memory WHERE session_key=$1 AND user_id=$2 AND expires_at>now()',[key,actor.id]);
-  const cart=await loadCart(db,actor.id);
-  const last=row?.turns.at(-1);
+// Read the cart revision and session history together. A browser menu and a
+// chat turn use the same constraints and discard stale references identically.
+async function contextState(db:Db,actor:Actor,key:string){
+  const [cart]=await db.query<{version:number;restrictions:Profile|null;turns:Turn[]|null}>(`
+    SELECT COALESCE(c.version,0) AS version,c.restrictions,m.turns
+    FROM (SELECT $1::uuid AS id) u LEFT JOIN carts c ON c.user_id=u.id
+    LEFT JOIN chat_memory m ON m.session_key=$2 AND m.user_id=u.id AND m.expires_at>now()`,[actor.id,key]);
+  const last=cart.turns?.at(-1);
   const revision=actor.profile_version??0;
   const staleTurn=!!last&&(last.revision!==revision||cart.version!==last.version);
-  const turns=staleTurn?[]:row?.turns??[];
+  const turns=staleTurn?[]:cart.turns??[];
   const state:Turn=structuredClone(turns.at(-1)??{choices:[],revision,version:cart.version,profile:actor.profile});
   state.profile=tighten(tighten(actor.profile,cart.restrictions),state.profile);
+  return {state,turns,staleTurn};
+}
+export async function shoppingActor(db:Db,actor:Actor,key:string):Promise<Actor>{
+  const {state}=await contextState(db,actor,key);
+  return {...actor,profile:state.profile};
+}
+export async function prepareChat(db:Db,actor:Actor,key:string,input:string):Promise<Context>{
+  const {state,turns,staleTurn}=await contextState(db,actor,key);
+  const sensitive=/(?:^|[^\w-])(?:[\w-]{43}(?![\w-])|(?:AIza|AQ\.)[\w-]{30,})/.test(input);
   const message=normalize(input);
   const c:Context={key,state,turns,message,sensitive};
   c.local=localRequest(c,staleTurn);
@@ -126,8 +163,8 @@ export async function prepareChat(db:Db,actor:Actor,key:string,input:string):Pro
 
 export async function remember(db:Db,actor:Actor,c:Context){
   if(c.sensitive) return;
-  await db.query('DELETE FROM chat_memory WHERE expires_at<=now()');
-  await db.query('INSERT INTO chat_memory(session_key,user_id,turns,expires_at) '+
+  await db.query('WITH expired AS (DELETE FROM chat_memory WHERE expires_at<=now() AND session_key<>$1) '+
+    'INSERT INTO chat_memory(session_key,user_id,turns,expires_at) '+
     "SELECT $1,$2,$3,now()+interval '30 minutes' FROM eval_users WHERE id=$2 AND profile_version=$4 "+
     'AND COALESCE((SELECT version FROM carts WHERE user_id=$2),0)=$5 '+
     'ON CONFLICT(session_key) DO UPDATE SET turns=excluded.turns,expires_at=excluded.expires_at WHERE chat_memory.user_id=$2',

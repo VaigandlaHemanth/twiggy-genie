@@ -55,7 +55,7 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
     const [updated]=await db.query<{version:number}>('SELECT version FROM carts WHERE user_id=$1',[actor.id]);
     if(updated) state.version=updated.version;
   }
-  const count=message.match(/^\s*(?:please\s+)?(?:order|get me|bring me)\s+(\d+)\s+[a-z]/i);
+  const count=message.match(/^\s*(?:please\s+)?(?:order|add|get me|bring me)\s+(\d+)\s+[a-z]/i);
   const forTwo=(plan.action==='search'||plan.action==='propose')&&
     /\bfor (?:two|2)(?: (?:people|persons?|of us))?[.! ]*$/i.test(message);
   const quantity=count?Number(count[1]):forTwo?2:plan.quantity??1;
@@ -162,7 +162,10 @@ export async function* genieTurn(db:Db,actor:Actor,ctx:Context,planner:Planner,s
     state.choices=result.restaurants.flatMap(r=>r.dishes.map(d=>d.id));
     state.restaurants=undefined;state.selected=undefined;
     state.query={dish:plan.dish,cuisine:plan.cuisine,restaurant_name:plan.restaurant_name,min_spice:args.min_spice};
-    const match=result.restaurants[0]?.dishes[0];
+    // A partial match such as "Mini" must not outrank the requested full dish name.
+    const exact=plan.dish?.toLowerCase();
+    const match=(exact?result.restaurants.flatMap(r=>r.dishes).find(d=>d.name.toLowerCase()===exact):undefined)
+      ??result.restaurants[0]?.dishes[0];
     if(!match){
       const alternate=(yield* call(db,constrained,'search_restaurants',{max_price_paise:args.max_price_paise,limit:1})) as z.infer<typeof searchOutput>;
       const alt=alternate.restaurants[0]?.dishes[0];

@@ -95,9 +95,43 @@ test('Memory 1 · five turns preserve choices, allergy and a ₹300 total cap',a
   assert.equal(pick.quote.total_paise,22800);assert.deepEqual(pick.quote.receipt.excluded_allergens,['peanut']);
   assert.equal((await c.turn('Make it two')).outcome,'refusal');
   assert.equal((await c.turn('Show my cart')).outcome,'cart');
-  assert.equal(calls,1);assert.deepEqual((await c.cart()).items,{D9102:1});
+  assert.equal(calls,0);assert.deepEqual((await c.cart()).items,{D9102:1});
   const [row]=await db.query<{turns:unknown[]}>('SELECT turns FROM chat_memory WHERE user_id=$1',[c.actor.id]);
   assert.equal(row.turns.length,5);assert.doesNotMatch(JSON.stringify(row),/show veg|make it two/i);
+});
+test('Browse variations keep the exact constraints and skip planning across 24 phrasing combinations',async()=>{
+  let calls=0;
+  const root=await serve(mock(async()=>{calls++;return {action:'clarify'};}));
+  const c=await client({diet:'nonveg'},root);
+  for(const verb of ['Show','List','Find me','Browse']){
+    for(const [cap,budget] of [['under ₹205',205],['below 229',229],['up to ₹151.50',151.5]] as const){
+      for(const exclusion of ['without peanuts','no dairy']){
+        await c.api('forget',{});
+        const turn=await c.turn(verb+' vegetarian biryani '+cap+' within 40 minutes '+exclusion);
+        assert.equal(turn.outcome,'results');
+        const p=(await c.cart()).shopping_profile;
+        assert.deepEqual(p,{city:'Hyderabad',diet:'veg',max_eta_minutes:40,budget,
+          allergens:[exclusion==='no dairy'?'dairy':'peanut']});
+      }
+    }
+  }
+  assert.equal(calls,0);
+});
+test('Out-of-range filters ask for clarification before any planner or cart action',async()=>{
+  let calls=0;
+  const c=await client({},await serve(mock(async()=>{calls++;return example;})));
+  for(const m of ['show food within 0 minutes','show food within 241 minutes','find food below ₹200000']){
+    assert.equal((await c.turn(m)).outcome,'clarify');
+  }
+  assert.equal(calls,0);assert.deepEqual((await c.cart()).items,{});
+});
+test('Only a fully recognized browse request can bypass the planner',async()=>{
+  let calls=0;
+  const root=await serve(mock(async()=>{calls++;return {action:'clarify'};}));
+  const c=await client({},root);
+  assert.equal((await c.turn('Show veg biryani under ₹300 near the office')).outcome,'clarify');
+  assert.equal(calls,1);
+  assert.deepEqual((await c.cart()).items,{});
 });
 test('Memory 2 · stale selection cannot write after another tab edits',async()=>{
   const c=await client();await c.turn('show biryani');await c.add('D9104');
@@ -390,6 +424,49 @@ test('Design 5 · starting price includes dishes outside the fastest three',asyn
   const result=await c.api('tools/search_restaurants',{restaurant_name:'Test Kitchen'});
   assert.equal(result.restaurants[0].starting_price_paise,8000);
   assert.equal(result.restaurants[0].dishes.length,3);
+});
+
+test('Journey 1 · a menu opened from chat keeps its budget and allergen exclusions',async()=>{
+  const a=await client();
+  assert.equal((await a.turn('Show biryani under ₹250 without peanuts')).outcome,'results');
+  const menu=await a.api('tools/get_menu',{restaurant_id:'R901'});
+  assert(menu.dishes.some((d:{id:string})=>d.id==='D9102'));
+  assert(!menu.dishes.some((d:{id:string})=>['D9103','D9106'].includes(d.id)));
+  await a.api('forget',{});
+  const regular=await a.api('tools/get_menu',{restaurant_id:'R901'});
+  assert(regular.dishes.some((d:{id:string})=>d.id==='D9103'));
+});
+test('Journey 2 · the browser keeps a chat limit for the whole cart across edits',async()=>{
+  const a=await client();
+  await a.turn('Show biryani under ₹300');
+  assert.equal((await a.add('D9102')).status,'ok');
+  assert.equal((await a.add('D9102')).status,'OVER_BUDGET');
+  assert.equal((await a.cart()).quote.receipt.budget_paise,30000);
+});
+test('Journey 3 · chat cancellation cannot substitute an order proposal',async()=>{
+  const a=await client();
+  await a.turn('cancel my veg dum biryani order');
+  assert.deepEqual((await a.cart()).items,{});
+});
+test('Journey 4 · verbal quantities must survive parsing',async()=>{
+  const a=await client();
+  await a.turn('order three veg dum biryanis');
+  assert.deepEqual((await a.cart()).items,{D9102:3});
+});
+test('Journey 5 · checking a price never changes the cart even with a bad proposal',async()=>{
+  const root=await serve(mock(async()=>({action:'propose',dish:'lemon rice'})));
+  const a=await client({},root);
+  await a.turn('how much for lemon rice');
+  assert.deepEqual((await a.cart()).items,{});
+});
+test('Journey 6 · a fully spent shared budget cannot offer an unusable join',async()=>{
+  const host=await client({budget:100}),guest=await client();
+  const {id,invite}=await host.api('groups',{restaurant_id:'R901'});
+  const start=await host.api('groups/'+id+'/view');
+  const edited=await host.api('groups/'+id+'/edit',{dish_id:'D9104',quantity:1,version:start.version});
+  assert.equal(edited.total_paise,10000);
+  assert.equal((await guest.api('groups/join',{invite})).error,'NO_GROUP_MENU');
+  assert.equal((await host.api('groups/'+id+'/view')).count,1);
 });
 
 // New scenarios kept separate from the organizer's 40 supplied cases.

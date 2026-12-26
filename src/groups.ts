@@ -154,12 +154,16 @@ export function groupRoutes(db:Db){
       if(people.some(m=>m.user_id===actor.id)) return {id:g.id};
       if(people.length>=10 || actor.profile.city!==restrictions(g,people).city) return failure('GROUP_CONFLICT');
       const joined=[...people,{user_id:actor.id,profile:actor.profile,profile_version:actor.profile_version!,items:{}}];
-      const sharedMenu=await getMenu(tx,restrictions(g,joined),{restaurant_id:g.restaurant_id});
-      if(!sharedMenu.restaurant?.is_open||!sharedMenu.dishes.some(d=>d.price_paise<=Math.round(actor.profile.budget*100))){
-        return failure('NO_GROUP_MENU');
-      }
+      const shared=restrictions(g,joined);
+      const sharedMenu=await getMenu(tx,shared,{restaurant_id:g.restaurant_id});
       const quote=await quoteFor(tx,g,joined);
       if(typeof quote==='string'&&quote!=='EMPTY_CART') return failure('GROUP_CONFLICT');
+      const remaining=Math.round(shared.budget*100)-(typeof quote==='string'?0:quote.total_paise);
+      const cap=Math.min(remaining,Math.round(actor.profile.budget*100));
+      const items=combined(people);
+      if(!sharedMenu.restaurant?.is_open||!sharedMenu.dishes.some(d=>d.price_paise<=cap&&(items[d.id]??0)<10)){
+        return failure('NO_GROUP_MENU');
+      }
       await tx.query('INSERT INTO group_members(group_id,user_id) VALUES($1,$2)',[g.id,actor.id]);
       await bump(tx,g);
       return {id:g.id};

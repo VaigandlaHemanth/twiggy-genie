@@ -44,7 +44,8 @@ export function resolveMealRequest(message:string,plan:Plan):Plan{
   if(/^(?:please )?(?:(?:order|get me|i want|suggest|recommend) )?(?:something|anything)(?: (?:nice|good|great|tasty|delicious|yummy))?(?: please)?$/.test(text)){
     return {action:'clarify'};
   }
-  const browse=/\b(show|list|find|search|browse|options|compare|choices|suggestions|what|which|see|prices?|menu|available)\b|\?|(?:do not|don't|never)\s+(?:add|order)/.test(text);
+  const browse=/\b(how much|how many|how long|costs?|show|list|find|search|browse|options|compare|choices|suggestions|what|which|see|prices?|menu|available)\b|\?|(?:do not|don't|never)\s+(?:add|order)/.test(text);
+  if(browse&&['add','set'].includes(plan.action)) return {action:'clarify'};
   if(browse && plan.action==='propose') return {...plan,action:'search'};
   const order=/^(?:please\s+)?(?:order|get me|bring me)\s+/.test(text);
   const meal=/^(?:a |an )?(?:jain|vegetarian|veg|gluten[ -]free|dairy[ -]free)\s+(?:food|meal|breakfast|lunch|dinner)\b/.test(text);

@@ -13,6 +13,7 @@ import {orderHistory} from './orders.js';
 import {groupRoutes} from './groups.js';
 import {savedRoutes,addressLine,displayName} from './saved.js';
 import {suggestions} from './suggestions.js';
+import {shoppingActor} from './conversation.js';
 
 export type Features={groups:boolean;voice:boolean;weather:boolean};
 export const featureFlags=():Features=>({
@@ -130,13 +131,15 @@ export function browserRoutes(db:Db,features=featureFlags()){
   });
   router.use('/saved',savedRoutes(db));
   router.post('/cart/change',async(req,res)=>{
-    const result=await changeCart(db,res.locals.actor,req.body);
+    const actor=await shoppingActor(db,res.locals.actor,sessionKey(req));
+    const result=await changeCart(db,actor,req.body);
     res.status(result.status==='ok'?200:409).json(result);
   });
   router.get('/features',(_req,res)=>{res.json(features);});
   if(features.groups) router.use('/groups',groupRoutes(db));
-  router.get('/suggestions',async(_req,res)=>{
-    res.json(await suggestions(db,res.locals.actor,features.weather));
+  router.get('/suggestions',async(req,res)=>{
+    const actor=await shoppingActor(db,res.locals.actor,sessionKey(req));
+    res.json(await suggestions(db,actor,features.weather));
   });
   router.post('/forget',async(req,res)=>{
     await db.query('DELETE FROM chat_memory WHERE session_key=$1 AND user_id=$2',[sessionKey(req),res.locals.actor.id]);
@@ -176,7 +179,10 @@ export function browserRoutes(db:Db,features=featureFlags()){
     res.json(issue?{token}:{status:'ok'});
   });
   router.post('/tools/:name',async(req,res)=>{
-    const actor:Actor=res.locals.actor;
+    // Checkout fingerprints stay bound to the stored profile. The cart keeps
+    // its own tighter restrictions once the first item is added.
+    const scoped=['get_menu','search_restaurants','add_to_cart','set_cart_item','view_cart'].includes(req.params.name);
+    const actor:Actor=scoped?await shoppingActor(db,res.locals.actor,sessionKey(req)):res.locals.actor;
     const tool=commerceTools.find(t=>t.name===req.params.name);
     if(req.params.name===menuTool.name && menuTool.inputSchema.safeParse(req.body).success){
       res.json(await menuTool.invoke(db,actor,req.body));return;
@@ -191,10 +197,10 @@ export function browserRoutes(db:Db,features=featureFlags()){
       if(ids.length){
         const names=await db.query<{id:string;name:string}>(
           "SELECT id, body->>'name' AS name FROM dishes WHERE id=ANY($1::text[])",[ids]);
-        res.json({...result,item_names:Object.fromEntries(names.map(d=>[d.id,d.name]))});return;
+        res.json({...result,shopping_profile:actor.profile,item_names:Object.fromEntries(names.map(d=>[d.id,d.name]))});return;
       }
     }
-    res.json(result);
+    res.json(tool.name==='view_cart'?{...result,shopping_profile:actor.profile}:result);
   });
   router.get('/receipt/:id',async(req,res)=>{
     const id=approveInput.shape.preview_id.safeParse(req.params.id);

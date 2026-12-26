@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Twiggy Genie · Live benchmark</title>
+<style>
+:root{--ink:#112f28;--green:#086047;--faded:#49645b;--line:#dae4dc;--lime:#d9fa93;--paper:#f5f7f2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1080px,92%);margin:0 auto;padding:26px 0 36px}
+header,.label,.intro,.row,.pair{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.label{font-weight:720;letter-spacing:-.6px;font-size:20px;gap:9px}
+.logo{background:var(--green);color:var(--lime);border-radius:12px;padding:7px}
+header{border-bottom:1px solid var(--line);padding-bottom:16px}
+button{display:flex;align-items:center;gap:10px;cursor:pointer;color:white;background:var(--green);font:inherit;font-weight:620;padding:10px 19px;border-radius:24px;border:0}
+button:hover{background:#003e2c}
+button:disabled{opacity:.64;cursor:wait}
+button:focus-visible{outline:3px solid #c56511;outline-offset:3px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,3.5vw,42px);letter-spacing:-1.6px;line-height:1.13}
+h2{font-size:21px;letter-spacing:-.6px}
+.intro{margin:24px 0 18px;align-items:end}
+p,small,footer{color:var(--faded);font-size:14px}
+#status{font-size:13px;text-align:right}
+.intro p{margin-top:8px}
+.metrics{border:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);background:white;border-radius:22px;overflow:hidden}
+.metric{padding:20px 26px}
+.metric+.metric{border-left:1px solid var(--line)}
+.metric b{display:block;letter-spacing:-2px;font-size:clamp(32px,4.5vw,52px);line-height:1.15;font-weight:640}
+.metric span{display:block;margin-bottom:4px;color:var(--faded);font-size:14px;font-weight:600}
+.metric b em{font-style:normal;letter-spacing:-.6px;font-size:.45em;font-weight:540;margin-left:5px}
+.metric small{display:block;margin-top:5px}
+.panels{display:grid;grid-template-columns:1.85fr 1fr;gap:16px;margin:16px 0}
+article,aside{border-radius:22px;padding:22px 26px}
+article{background:white;border:1px solid var(--line)}
+aside{background:#0a4435;color:white;display:flex;flex-direction:column}
+aside p,aside small{color:#d2e4dd}
+aside h2{color:var(--lime)}
+.pair{align-items:baseline;margin-bottom:4px}
+.row{margin-top:13px;border-top:1px solid var(--line);padding-top:12px}
+.row strong{font-size:15px;font-weight:640}
+.row small{display:block;font-size:13px}
+.latency{white-space:nowrap;text-align:right;min-width:78px;font-size:15px;font-weight:650}
+.track{width:100%;background:#eaf0eb;border-radius:4px;margin-top:6px}
+.track div{height:5px;background:#10805d;border-radius:4px}
+.count{display:flex;align-items:baseline;gap:15px;font-weight:600;font-size:58px;letter-spacing:-2px;padding:12px 0}
+.count span{color:var(--lime);font-size:.7em}
+ul{margin:auto 0 2px;padding:18px 0 0;list-style:none}
+li{font-size:14px;display:flex;gap:10px;border-top:1px solid #ffffff35;padding:11px 0}
+li:before{content:'✓';color:var(--lime);font-weight:700}
+footer{font-size:13px;max-width:88ch}
+[hidden]{display:none}
+@media(max-width:840px){.panels{grid-template-columns:1fr}.metric{padding:17px}.intro{display:block}#status{text-align:left}}
+@media(max-width:550px){.metric{padding:13px 9px}.metric b{font-size:28px;letter-spacing:-1px}.metric span{font-size:12px}.metric small{display:none}.label{font-size:17px}button{font-size:14px;padding:10px 14px}article,aside{padding:18px}.row{gap:8px}.latency{min-width:58px;font-size:14px}h2{font-size:18px}.pair small{font-size:12px}.row strong{font-size:14px}.row small{font-size:12px}main{padding-top:16px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="label"><svg class="logo" width="36" height="36" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 1Q12 11 22 12Q12 13 11 23Q10 13 0 12Q10 11 11 1M19 0Q19 4 23 4Q19 4 19 8Q19 4 15 4Q19 4 19 0"/></svg>Twiggy Genie</div>
+  <button id="run" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 1 0-2 7M21 4v7h-7"/></svg><span>Run again</span></button>
+</header>
+<div class="intro">
+  <div><h1>From a craving to one order</h1><p id="scope">Local HTTP benchmark · PGlite · No external AI calls</p></div>
+  <p role="status" id="status">Loading results…</p>
+</div>
+<div id="report" hidden>
+  <section class="metrics" aria-label="Measured performance">
+    <div class="metric"><span>Median</span><b id="p50"></b><small>Full chat response</small></div>
+    <div class="metric"><span>95th percentile</span><b id="p95"></b><small>95% of turns finished within this time</small></div>
+    <div class="metric"><span>Planner calls</span><b id="calls"></b><small>Across the timed conversations</small></div>
+  </section>
+  <div class="panels">
+    <article><div class="pair"><h2>Five turns, one cart</h2><small>Median time</small></div><div id="steps"></div></article>
+    <aside><h2>Checkout under pressure</h2>
+      <div class="count" id="count"></div>
+      <p id="race"></p>
+      <ul><li>No order before approval</li><li>Editing the cart invalidated the old receipt</li><li>Every confirmation returned the same order</li></ul>
+    </aside>
+  </div>
+  <footer>One warm-up conversation is excluded. Timings run from the HTTP request to the final chat event. Checkout runs separately on a single local database connection. These figures exclude Gemini, hosting and screen rendering.</footer>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function node(tag,text,style){
+  const e=document.createElement(tag);e.textContent=text;if(style)e.className=style;return e;
+}
+function draw(d){
+  $('scope').textContent=d.rounds+' conversations · '+d.turns+' timed turns · Local HTTP + PGlite · No external AI calls';
+  for(const key of ['p50','p95']) $(key).replaceChildren(String(d[key]),node('em','ms'));
+  $('calls').textContent=d.plannerCalls;
+  const notes=['Vegetarian options within the budget','Kept the ₹300 limit and excluded peanuts',
+    'Matched the second result at ₹'+d.price,'Blocked ₹'+d.price*2+' because it exceeds ₹300',
+    d.quantity+' item still in the cart · ₹'+d.price];
+  const longest=Math.max(...d.steps.map(s=>s.p50),1);
+  $('steps').replaceChildren(...d.steps.map((s,i)=>{
+    const row=node('div','','row'),body=node('div',''),latency=node('div',s.p50+' ms','latency');
+    body.append(node('strong',s.message),node('small',notes[i]));
+    const track=node('div','','track'),bar=node('div','');
+    bar.style.width=(s.p50/longest*100)+'%';track.append(bar);latency.append(track);
+    row.append(body,latency);return row;
+  }));
+  $('count').replaceChildren(String(d.attempts),node('span','→'),String(d.orders));
+  $('race').textContent=d.attempts+' overlapping confirmations of the same receipt created exactly '+d.orders+' simulated order.';
+  $('status').textContent='Verified at '+new Date(d.finished).toLocaleTimeString();
+  $('report').hidden=false;
+}
+async function run(fresh){
+  $('run').disabled=true;
+  $('run').querySelector('span').textContent='Running…';
+  if(fresh) $('status').textContent='Running on a fresh database…';
+  try{
+    const r=await fetch(fresh?'/run':'/report',{method:fresh?'POST':'GET'});
+    if(!r.ok) throw Error();
+    draw(await r.json());
+  }catch{
+    $('report').hidden=true;
+    $('status').textContent='Could not verify this run. Check the terminal and try again.';
+  }finally{
+    $('run').disabled=false;
+    $('run').querySelector('span').textContent='Run again';
+  }
+}
+$('run').onclick=()=>run(true);
+run(false);
+</script>
+</body>
+</html>

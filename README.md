@@ -6,12 +6,16 @@ Twiggy Genie is a simulated food-ordering assistant. Search by city and preferen
 
 See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](DEPLOYMENT.md) for Render and Neon. The repository excludes the organizer archive, extracted catalogue, test inputs, raw evaluation reports, local databases and credentials.
 
+## Run the interview demo
+
+After installing the catalogue, run `npm.cmd run interview` and open [the local dashboard](http://127.0.0.1:3190/). Press **Run again** to repeat 100 timed chat turns and send ten confirmations of one simulated receipt. The dashboard checks the database and counts planner calls. It uses a disposable account and PGlite on loopback. No model key, live database or external API is needed. See [the one-minute walkthrough](INTERVIEW.md) for the method, limits and code references.
+
 ## Preview the new features locally
 
 After the Windows setup below, run `npm.cmd run demo` and open [the local preview](http://127.0.0.1:3100). It uses the local parser and an empty in-memory database. On exit the preview discards accounts and orders. It enables group ordering and speech controls. Set `TWIGGY_WEATHER=1` to also request city-level weather. The hosted release may have different feature flags.
 
 1. Enter a demo email, password and optional nickname. Choose **Continue**, then select Hyderabad and Vegetarian, exclude Peanut and set a ₹3,000 cap. Choose the city in the header to change the delivery address or select **Edit preferences**. **Account → Order history** shows saved receipts.
-2. In **Ask Genie**, try “Show veg biryani under ₹300”, “No peanuts”, “Add the second one”, “Make it two”, “Show my cart”. Choose from the numbered dish list. If two portions exceed the cap, the cart stays at one. **Clear chat** resets choices. Empty the cart to remove cart-specific limits.
+2. In **Ask Genie**, try “Show veg biryani under ₹300”, “No peanuts”, “Add the second one”, “Make it two”, “Show my cart”. Choose from the numbered dish list. If two portions exceed the cap, the cart stays at one. The active chat budget and exclusions follow you into restaurant menus. **Clear filters** resets the search while the cart is empty. **Clear chat** resets choices. Empty the cart to remove cart-specific limits.
 3. In an empty cart with a fresh chat, try “Order veg dum biryani (combo) and paneer biryani (large) from Masala Point”. Check that both appear on one receipt for ₹514. The simulator requires a separate confirmation to place the order.
 4. Try “₹300 ke andar veg biryani, moongfali nahi” and “Do kar do”. Open **Voice controls**. **Speak** fills an editable draft in supported browsers. Choose **Read replies** for spoken answers and totals. Recognition may run through the browser vendor's service. Twiggy stores no recordings. Type if speech is unavailable.
 5. Choose **Group orders** below the Genie panel or in Account. Start a group by restaurant or cuisine, reopen an active cart, or choose **Join with a link**. You can also choose **Start group order** from any open menu. Open its link in a separate browser profile, sign up in the same city, join and add a dish. The host reviews and confirms the shared order. Only the host sees the final order in history. The link expires after two hours. Replacing the link preserves existing members. Anonymous participant labels show each person’s subtotal. Guests can adjust their own quantities or leave and remove their dishes. Closing the group ends access.
@@ -94,9 +98,9 @@ Live evaluations keep one provider request per approved slot at most. Reports di
 
 ### Local integration results on 26 December 2026
 
-The redesigned branch passed 109 of 109 automated checks with PostgreSQL 17.12 and PGlite, including 15 separately authored walkthrough cases. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked independent accounts, shared cart edits across 19 eligible Hyderabad listings, host checkout, dish variants, undo, reordering, saved addresses, favourites, simulated speech events and widths from 320 through 1280 pixels.
+The redesigned branch passed 118 of 118 automated checks with PostgreSQL 17.12 and PGlite. Six new scenarios exposed issues in the saved version. They now pass for chat filters during manual ordering, cart totals across edits, cancellation requests, spoken quantities, price questions and group joins with no remaining budget. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked independent accounts, shared cart edits across 19 eligible Hyderabad listings, host checkout, dish variants, undo, reordering, saved addresses, favourites, simulated speech events and widths from 320 through 1280 pixels.
 
-The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 15 ms median and 24 ms p95 in a run alongside other tests. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
+The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 16 ms median and 27 ms p95 in a run alongside other tests. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 
 ### Earlier benchmark
 

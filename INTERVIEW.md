@@ -1,0 +1,40 @@
+# Show that Genie can say no
+
+## A one-minute demo
+
+With the catalogue installed, run `npm.cmd run interview` from the project folder and open [the local dashboard](http://127.0.0.1:3190/). The terminal must stay open. **Run again** creates a new in-memory database, executes real HTTP requests and checks the stored order count. The page runs only on this machine.
+
+1. **Start with the failure you prevented.** “If I ask for a meal under ₹300, then say ‘make it two’, the system has two jobs. It needs to remember what I meant and also know when to refuse.”
+2. **Point at the five turns.** “Genie keeps the second choice and a peanut exclusion across turns. One portion costs ₹286. Two would cost ₹572, so the cart stays at one. Opening the restaurant manually keeps the same limits.”
+3. **Run it again.** “Here is the time until the complete response arrives, including database work over local HTTP. For these requests, the server can resolve the meaning directly. A request with an unfamiliar qualifier goes through the planner.”
+4. **Show the order count.** “Ten requests confirm one receipt. They all get the same order back. If the cart changes first, that receipt can no longer authorize an order.”
+
+## What to show if they ask how
+
+| Question | Evidence |
+| --- | --- |
+| Why does the router skip a model call? | [Conversation routing](src/conversation.ts) recognizes a complete search grammar and resolves references against prior results. [Tests](test/evening.test.ts) cover 24 combinations of wording, budget and exclusions plus an unfamiliar qualifier that must reach the planner. |
+| Can the model silently spend money? | [Genie](src/genie.ts) can propose a cart. It has no checkout or cancellation tool. A customer reviews a versioned receipt. Orders are simulated. |
+| What stops a duplicate? | [Checkout](src/commerce.ts) consumes the approved cart revision and inserts the order in a single SQL statement. The [schema](src/db.ts) allows one order per preview. A retry returns the existing order. |
+| What happens between tabs? | In the app, open a receipt, edit the cart in another tab and go back to confirm. The server rejects the stale receipt. Open a new review to see the revised total. |
+| How do you test actual concurrency? | Run `npm.cmd run check:postgres`. [PostgreSQL tests](test/postgres-races.test.ts) race duplicate confirmations for 50 rounds, race checkout against cart edits for 50 more, then force each side to win in separate tests. |
+| Where is the model useful? | An open-ended request can use Gemini when configured. The server validates the proposed action and prices the actual catalogue entries. The offline planner recognizes fewer requests. |
+
+## What the measurements mean
+
+[The benchmark](scripts/interview.mjs) signs in a fictional account, warms up once, then repeats the same five-turn conversation 20 times. It resets the cart and chat between conversations. Each sample runs from starting the HTTP request through receiving the entire event stream. The dashboard reports nearest-rank p50 and p95 across 100 turns. Lower times are better. Startup, signup, resets, checkout, browser rendering, hosted network latency and model inference are excluded.
+
+The local planner is instrumented to count invocations. One invocation can have a very different cost in a hosted configuration. Do not extrapolate these results to all requests or quote them as Gemini latency. The checkout demonstration sends overlapping HTTP requests to PGlite, which uses one database connection. Use the separate PostgreSQL results to discuss transactions under concurrent writes.
+
+## Example comparison on 26 December 2026
+
+The same script ran on the saved version and the redesign in alternating order on one Windows machine. Each cell for latency shows all three runs in milliseconds. Each run timed 100 turns with an offline planner.
+
+| Version | p50 per run | p95 per run | Planner calls per 100 turns |
+| --- | --- | --- | --- |
+| Saved | 7.3, 7.5, 7.7 | 13.5, 11.8, 11.4 | 20 in every run |
+| Redesign | 7.5, 7.2, 7.0 | 12.6, 11.4, 10.6 | 0 in every run |
+
+The latency ranges overlap. The repeatable gain is that the initial browse request now skips planning, saving one invocation per conversation for this flow. The other four turns already used the conversation state directly. The client also verifies the budget, exclusion, second selection, final cart, invalidated receipt, absence of unapproved orders and single order after concurrent confirmation.
+
+For a terminal-only run use `npm.cmd run benchmark`. The last line contains aggregate JSON. Neither command uses Gemini credentials or connects to a hosted database.

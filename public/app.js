@@ -29,7 +29,7 @@ const errors={
   INVALID_PROFILE:'Check your email, address and preferences. Use at least 12 characters for your password.',ETA_EXCEEDED:'The delivery estimate exceeds your time limit.'
 };
 let features={},incoming,nickname='',saved={addresses:[],favourites:[]};
-let cartVersion=0,undoTimer;
+let cartVersion=0,undoTimer,shoppingProfile;
 let quantities={},cartRead=0,cartEdits=Promise.resolve(),currentMenu;
 const sync='BroadcastChannel' in window?new BroadcastChannel('twiggy-cart'):null;
 sync?.addEventListener('message',()=>{if(profile) run(null,cart);});
@@ -108,7 +108,7 @@ function clearChoices(){
   $('choices').replaceChildren();$('choices').hidden=true;
 }
 function reset(){
-  hideUndo();nickname='';saved={addresses:[],favourites:[]};cartVersion=0;signupStep(false);
+  hideUndo();shoppingProfile=undefined;$('limits').hidden=true;nickname='';saved={addresses:[],favourites:[]};cartVersion=0;signupStep(false);
   speech.reset();groups.stop();clearChoices();features={};
   clearTimeout(timer);profile=address=latest=undefined;
   for(const id of ['join','login','oldLogin']) $(id).reset();
@@ -172,7 +172,7 @@ async function enter(me){
   $('voice').hidden=$('voiceStatus').hidden=!features.voice;
   const health=await (await fetch('/healthz')).json();
   $('mode').textContent=health.mode==='gemini'?'Gemini':'Local demo';
-  profile=me.profile;address=me.address;latest=me.last_order_id;
+  profile=me.profile;shoppingProfile=profile;$('limits').hidden=true;address=me.address;latest=me.last_order_id;
   $('entry').hidden=true;$('shop').hidden=$('account').hidden=false;
   switchMode(true);personalise();hideUndo();
   $('track').hidden=!latest;$('city').textContent=profile.city;
@@ -207,9 +207,9 @@ function personalise(){
     switchMode(true);
     const field=$('chat').elements.message;field.value=request;field.focus();
   },'example');
-  const cap=Math.min(300,profile.budget);
-  const time=Math.min(profile.max_eta_minutes??20,20);
-  const dish=profile.diet==='nonveg'?'biryani':profile.diet==='jain'?'Jain dishes':'veg biryani';
+  const cap=Math.min(300,shoppingProfile.budget);
+  const time=Math.min(shoppingProfile.max_eta_minutes??20,20);
+  const dish=shoppingProfile.diet==='nonveg'?'biryani':shoppingProfile.diet==='jain'?'Jain dishes':'veg biryani';
   const examples=[prompt('Under '+money(cap*100),'Show '+dish+' under '+money(cap*100)),
     prompt('Within '+time+' min','Show '+dish+' within '+time+' minutes')];
   if(latest){
@@ -599,8 +599,9 @@ $('search').elements.cuisine.oninput=e=>{
 };
 submit('search',f=>search(f.cuisine));
 $('forget').onclick=()=>run($('forget'),async()=>{
-  await api('forget',{});speech.reset();clearChoices();$('chat').reset();$('trace').textContent='Chat cleared. Your cart is unchanged.';
-  await search();
+  await api('forget',{});speech.reset();clearChoices();$('chat').reset();$('search').reset();restaurants=[];
+  $('trace').textContent='Chat cleared. Your cart is unchanged.';
+  await Promise.all([search(),cart()]);
 });
 function displayChoices(items,action){
   const box=$('choices');
@@ -697,6 +698,23 @@ async function change(request,message){
     undoTimer=setTimeout(hideUndo,6500);
   }
 }
+function updateLimits(p,hasCart){
+  if(!p) return;
+  const extra=[];
+  if(p.budget<profile.budget) extra.push('Up to '+money(p.budget*100));
+  if(p.diet!==profile.diet) extra.push(label(p.diet));
+  if(p.max_eta_minutes&&p.max_eta_minutes!==profile.max_eta_minutes) extra.push(p.max_eta_minutes+' min max');
+  const excluded=p.allergens.filter(a=>!profile.allergens.includes(a));
+  if(excluded.length) extra.push('Avoiding '+list(excluded));
+  const box=$('limits');
+  box.hidden=!extra.length;
+  box.replaceChildren(el('strong',hasCart?'Cart limits':'Genie filters'),el('span',extra.join(' · ')));
+  if(!hasCart) box.append(button('Clear filters',()=>$('forget').click(),'textAction'));
+  if(JSON.stringify(shoppingProfile)!==JSON.stringify(p)){
+    shoppingProfile=p;personalise();
+    return true;
+  }
+}
 async function cart(){
   const read=++cartRead;
   const data=await tool('view_cart'),box=$('cart');
@@ -706,6 +724,14 @@ async function cart(){
   document.querySelectorAll('.qtySlot,.variantCount').forEach(n=>n.refresh());
   box.replaceChildren();
   const count=Object.values(data.items??{}).reduce((n,k)=>n+k,0);
+  const limitsChanged=updateLimits(data.shopping_profile,count>0);
+  if(limitsChanged){
+    const base=await tool('search_restaurants',{limit:20});
+    if(read!==cartRead||!profile) return;
+    restaurants=base.restaurants;
+    if(!fromChat&&!currentMenu) await search($('search').elements.cuisine.value);
+    if(read!==cartRead||!profile) return;
+  }
   $('count').textContent=count+(count===1?' item':' items');
   $('jump').hidden=!count;
   $('jump').replaceChildren(icon('bag'),el('span','View cart · '+$('count').textContent));

@@ -23,6 +23,8 @@
 #voicePanel #voice{margin:10px 0}
 #voiceStatus{color:#d2e2d9;font-size:14px}
 #mode{font-size:13px;color:#c2d6ca;margin-left:auto}
+#limits{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:14px;color:#17543c;background:#edf4e4;border-radius:14px;padding:10px 14px;margin-top:12px}
+#limits button{margin-left:auto;text-decoration:underline;padding:5px}
 #prompts{display:contents}
 .extras{margin:16px 0 10px;gap:9px}
 .extras button{font-size:14px;min-height:39px;padding:8px 14px;font-weight:580}
