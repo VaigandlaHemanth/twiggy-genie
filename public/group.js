@@ -105,6 +105,21 @@ export function groupControls({$,api,el,row,modal,button,run,money,restaurants,c
       el('p','The group lasts two hours. Replacing a link keeps current members and disables the old link.','note'));
     return sharing;
   }
+  function participants(data){
+    const list=el('section',undefined,'participants');
+    list.append(el('h3','People'));
+    let number=0;
+    for(const p of data.participants){
+      const guest=p.host?'Host':'Guest '+(++number);
+      const line=el('div',undefined,'member');
+      const avatar=el('span',p.host?'H':'G'+number,'miniAvatar');
+      const detail=el('div');
+      detail.append(el('strong',p.me?guest+' · You':guest),el('small',p.quantity===1?'1 item':p.quantity+' items'));
+      line.append(avatar,detail,el('strong',money(p.subtotal_paise)));
+      list.append(line);
+    }
+    return list;
+  }
   function render(data){
     const previous=active?.id===data.id?$('groupDish')?.value:null;
     active=data;
@@ -133,7 +148,8 @@ export function groupControls({$,api,el,row,modal,button,run,money,restaurants,c
       const select=el('select');select.id='groupDish';select.setAttribute('aria-label','Choose a group dish');
       const info=el('small'),price=el('strong');
       for(const d of data.menu){
-        const option=el('option',d.name);
+        const repeated=data.menu.some(item=>item.name===d.name&&item.id!==d.id);
+        const option=el('option',repeated?d.name+' · '+money(d.price_paise)+' · '+d.prep_minutes+' min':d.name);
         option.value=d.id;select.append(option);
       }
       if(previous&&available.has(previous)) select.value=previous;
@@ -177,7 +193,10 @@ export function groupControls({$,api,el,row,modal,button,run,money,restaurants,c
       }
       if(active===data) await hub();
     }),'signOut'));
-    modal('Group order',top,lines,controls);
+    const basket=el('section',undefined,'sharedBasket');
+    basket.append(el('h3','Shared cart'),lines);
+    const people=data.participants?participants(data):el('div');
+    modal('Group order',top,basket,people,controls);
   }
   async function mutate(data,work){
     if(busy||active!==data) return;

@@ -18,7 +18,7 @@ const failure=(error='GROUP_UNAVAILABLE')=>({error});
 async function members(tx:Db,id:string){
   return tx.query<Member>(`SELECT m.user_id,m.items,u.profile,u.profile_version
     FROM group_members m JOIN eval_users u ON u.id=m.user_id
-    WHERE group_id=$1 ORDER BY m.user_id FOR SHARE OF u`,[id]);
+    WHERE group_id=$1 ORDER BY m.joined_at,m.user_id FOR SHARE OF u`,[id]);
 }
 function restrictions(group:Draft,people:Member[]){
   const host=people.find(m=>m.user_id===group.host)!;
@@ -60,7 +60,13 @@ async function snapshot(tx:Db,group:Draft,people:Member[],user:string){
   const mySubtotal=rows.reduce((sum,r)=>sum+r.unit*(mine[r.id]??0),0);
   const room=Math.min(myBudget-mySubtotal,Math.round(profile.budget*100)-(typeof quote==='string'?0:quote.total_paise));
   const available=menu.restaurant?.is_open?menu.dishes.filter(d=>d.price_paise<=room&&(all[d.id]??0)<10):[];
-  return {id:group.id,can_leave:group.host!==user,version:group.version,host:group.host===user,count:people.length,
+  // Identify participants locally within the draft. Never return profile names or user IDs.
+  const participants=people.map(m=>({
+    host:m.user_id===group.host,me:m.user_id===user,
+    quantity:Object.values(m.items).reduce((sum,n)=>sum+n,0),
+    subtotal_paise:rows.reduce((sum,r)=>sum+r.unit*(m.items[r.id]??0),0)
+  }));
+  return {id:group.id,participants,can_leave:group.host!==user,version:group.version,host:group.host===user,count:people.length,
     restaurant:menu.restaurant?.name,restaurant_id:group.restaurant_id,cuisine:menu.restaurant?.cuisine,
     menu:available,
     lines:rows.map(r=>({...r,quantity:all[r.id],mine:mine[r.id]??0})),

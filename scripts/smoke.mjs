@@ -22,18 +22,22 @@ try{
   const click=name=>page.getByRole('button',{name,exact:true}).first().click();
   const heading=name=>page.getByRole('heading',{name,exact:true}).waitFor();
   await page.goto(root);
-  await heading('Set your preferences');
+  await heading('Meet your Genie');
   for(const width of [320,390,768,1280]){
     await page.setViewportSize({width,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Entry overflow at '+width);
   }
   assert.doesNotMatch(await page.locator('body').innerText(),/sign-in key/i);
-  await page.getByLabel('Peanut').check();
-  await page.getByLabel('Budget (₹)').fill('7000');
-  if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/entry.png',fullPage:true});
+  if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/entry.png',fullPage:true,animations:'disabled'});
   const email='user@example.test',password=randomUUID();
+  await page.locator('#join [name=display_name]').fill('Asha Roy');
   await page.locator('#join [name=email]').fill(email);
   await page.locator('#join [name=password]').fill(password);
+  await click('Continue');await heading('Set your preferences');await click('← Back');
+  assert.equal(await page.locator('#join [name=email]').inputValue(),email);
+  await click('Continue');
+  await page.getByLabel('Peanut').check();
+  await page.getByLabel('Budget (₹)').fill('7000');
   await page.locator('#join [name=address]').fill('4 Sample Lane');
   await click('Create account & browse');
   await page.locator('.openMenu').first().waitFor();
@@ -41,6 +45,19 @@ try{
   assert.equal(await page.locator('#results .add').count(),0);
   assert.doesNotMatch(await page.locator('#results').innerText(),/\bR\d{3}\b|Tiffin Express \d+/);
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/browse.png'});
+  assert.match(await page.locator('#greeting').innerText(),/Asha/);
+  await page.locator('#prompts .example').first().click();
+  assert.match(await page.locator('#chat input').inputValue(),/300/);
+  await page.locator('#chat input').fill('');
+  const favourite=page.locator('#results .favourite').first();
+  await favourite.click();await page.locator('#results .favourite[aria-pressed=true]').waitFor();
+  await click('Account');await click('Saved addresses');
+  await page.locator('.addressForm [name=label]').fill('Work');
+  await page.locator('.addressForm [name=address]').fill('5 Park Square');
+  await click('Save address');await click('Use address');
+  assert.equal(await page.locator('#editForm [name=address]').inputValue(),'5 Park Square');
+  await click('Close');
+  await page.locator('#findTab').click();
   const search=page.locator('#search input');
   await search.fill('Tiffin Express');
   await page.waitForFunction(()=>document.querySelector('#matches').textContent==='2');
@@ -74,7 +91,13 @@ try{
   await page.locator('.menuFind').fill('biryani');
   await page.evaluate(()=>window.scrollTo(0,0));
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/menu.png'});
+  const firstGroup=page.locator('.dishFamily').first();
+  const variants=firstGroup.locator('.variant');
+  assert(await variants.count()>1);
   await click('Add');
+  await variants.first().locator('.variantCount').getByText('1',{exact:true}).waitFor();
+  await variants.nth(1).click();await firstGroup.locator('.add').waitFor();
+  await variants.first().click();
   const menuCount=page.locator('.full .quantity.actions span');
   await menuCount.getByText('1',{exact:true}).waitFor();
   await page.locator('.full .quantity.actions button').last().click();
@@ -96,8 +119,11 @@ try{
   }
   await page.locator('#cart .quantity.actions button').first().click();
   await menuCount.getByText('1',{exact:true}).waitFor();
+  await click('Undo');await menuCount.getByText('2',{exact:true}).waitFor();
+  await page.locator('#cart .quantity.actions button').first().click();
+  await menuCount.getByText('1',{exact:true}).waitFor();
   await click('Review order');
-  await heading('Constraint Receipt');
+  await heading('Review your order');
   assert.match(await page.locator('.checks').innerText(),/Peanut/);
   assert.match(await page.locator('.checks').innerText(),/4 Sample Lane/);
   assert.equal(new URL(page.url()).hash,'');
@@ -114,10 +140,12 @@ try{
   await page.locator('#jump').click();await page.locator('#jump').waitFor({state:'hidden'});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/shop.png'});
-  await click('Review order');await heading('Constraint Receipt');
-  if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/receipt.png'});
+  await click('Review order');await heading('Review your order');
+  if(process.env.SCREEN_DIR) await page.screenshot({path:process.env.SCREEN_DIR+'/receipt.png',animations:'disabled'});
   await page.locator('#modal .primary').click();
   await heading('Your order');
+  assert.equal(await page.locator('.timeline li').count(),5);
+  assert.equal(await page.locator('.timeline [aria-current=step]').count(),1);
   const orderText=await page.locator('#modal').innerText();
   const savedLines=await page.locator('.orderLines').innerText();
   assert.doesNotMatch(orderText,/Simulated order|#[a-f\d]{8}/i);
@@ -137,6 +165,18 @@ try{
   assert.doesNotMatch(await page.locator('#modal').innerText(),/Simulated order|#[a-f\d]{8}/i);
   await click('Close');
   await page.locator('#shop .openMenu').first().waitFor();
+  assert.equal(await page.locator('#account .initials').innerText(),'AR');
+  await click('Account');await click('Saved addresses');await page.getByText('Work',{exact:true}).waitFor();
+  await click('Use address');await click('Save preferences');
+  await page.locator('#summary').getByText('5 Park Square').waitFor();
+  await click('Account');await click('Favourites');
+  await click('View menu');await page.locator('.full').waitFor();
+  assert.equal(await page.locator('.full .favourite').getAttribute('aria-pressed'),'true');
+  await click('Back to restaurants');await page.locator('#prompts').waitFor();
+  await click('Order again');await heading('Order again');await click('Add to cart');
+  await page.locator('#count').getByText('2 items').waitFor();
+  assert.equal((await db.query('SELECT id FROM orders')).length,1);
+  await click('Undo');await page.locator('#cart .empty').waitFor();
   for(const width of [320,360,390,768,900,1280,390]){
     await page.setViewportSize({width,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
@@ -158,7 +198,7 @@ try{
     await click('+');
     await page.locator('#cart .actions span').getByText(String(quantity),{exact:true}).waitFor();
   }
-  await click('Review order');await heading('Constraint Receipt');
+  await click('Review order');await heading('Review your order');
   await page.locator('#modal .primary').click();
   await heading('Confirm high-value order');
   assert(await page.locator('#modal .primary').isDisabled());
@@ -172,12 +212,12 @@ try{
   await click('Close');
   await click('Back to restaurants');
   await page.getByLabel('Ask Genie',{exact:true}).fill('Order a veg dum biryani');
-  await click('Send');await heading('Constraint Receipt');
+  await click('Send');await heading('Review your order');
   assert.match(await page.locator('#modal').innerText(),/Veg Dum Biryani/i);
   assert.doesNotMatch(await page.locator('body').innerText(),/\b[DR]\d{3,4}\b|search_restaurants|preview_order|add_to_cart/);
   await click('Close');
   await page.getByLabel('Ask Genie',{exact:true}).fill('make it two');
-  await click('Send');await heading('Constraint Receipt');
+  await click('Send');await heading('Review your order');
   assert.match(await page.locator('#modal').innerText(),/2 × Veg Dum Biryani/i);
   assert.equal((await db.query('SELECT * FROM orders')).length,2);
   assert.deepEqual(failures,[]);

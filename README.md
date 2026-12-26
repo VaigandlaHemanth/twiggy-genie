@@ -10,12 +10,16 @@ See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](D
 
 After the Windows setup below, run `npm.cmd run demo` and open [the local preview](http://127.0.0.1:3100). It uses the local parser and an empty in-memory database. On exit the preview discards accounts and orders. It enables group ordering and speech controls. Set `TWIGGY_WEATHER=1` to also request city-level weather. The hosted release may have different feature flags.
 
-1. Create an account in Hyderabad, select Vegetarian, exclude Peanut and set a ₹3,000 cap. Choose the city in the header to change the delivery address or select **Edit preferences**. **Account → Order history** shows saved receipts.
+1. Enter a demo email, password and optional nickname. Choose **Continue**, then select Hyderabad and Vegetarian, exclude Peanut and set a ₹3,000 cap. Choose the city in the header to change the delivery address or select **Edit preferences**. **Account → Order history** shows saved receipts.
 2. In **Ask Genie**, try “Show veg biryani under ₹300”, “No peanuts”, “Add the second one”, “Make it two”, “Show my cart”. Choose from the numbered dish list. If two portions exceed the cap, the cart stays at one. **Clear chat** resets choices. Empty the cart to remove cart-specific limits.
 3. In an empty cart with a fresh chat, try “Order veg dum biryani (combo) and paneer biryani (large) from Masala Point”. Check that both appear on one receipt for ₹514. The simulator requires a separate confirmation to place the order.
-4. Try “₹300 ke andar veg biryani, moongfali nahi” and “Do kar do”. **Speak** fills an editable draft in supported browsers. Choose **Read replies** for spoken answers and totals. Recognition may run through the browser vendor's service. Twiggy stores no recordings. Type if speech is unavailable.
-5. Choose **Group orders** under Search or in Account. Start a group by restaurant or cuisine, reopen an active cart, or choose **Join with a link**. You can also choose **Start group order** from any open menu. Open its link in a separate browser profile, sign up in the same city, join and add a dish. The host reviews and confirms the shared order. Only the host sees the final order in history. The link expires after two hours. Replacing the link preserves existing members. Guests can adjust their own quantities or leave and remove their dishes. Closing the group ends access.
+4. Try “₹300 ke andar veg biryani, moongfali nahi” and “Do kar do”. Open **Voice controls**. **Speak** fills an editable draft in supported browsers. Choose **Read replies** for spoken answers and totals. Recognition may run through the browser vendor's service. Twiggy stores no recordings. Type if speech is unavailable.
+5. Choose **Group orders** below the Genie panel or in Account. Start a group by restaurant or cuisine, reopen an active cart, or choose **Join with a link**. You can also choose **Start group order** from any open menu. Open its link in a separate browser profile, sign up in the same city, join and add a dish. The host reviews and confirms the shared order. Only the host sees the final order in history. The link expires after two hours. Replacing the link preserves existing members. Anonymous participant labels show each person’s subtotal. Guests can adjust their own quantities or leave and remove their dishes. Closing the group ends access.
 6. Choose **Picks for you** to see up to three dishes ranked by meal time in India, price constraints, rating and speed. With weather enabled the app considers city conditions from [Open-Meteo](https://open-meteo.com/). Unavailable weather leaves meal-time recommendations working.
+
+Use the heart on a restaurant card to save it under **Account → Favourites**. **Saved addresses** lets you save, remove and select demo locations. Review the selected address in **Edit preferences** before applying it. Use fictional information only.
+
+**Ask Genie** opens first. The examples fill an editable prompt. Choose **Search** to browse by name. Select a variant to see its price, timing and listed allergens. **Undo** reverses the most recent personal cart edit while the prompt is visible. A later cart change invalidates it. **Order again** restores a previous order into an empty cart after checking current prices, availability and preferences. **Review your order** still requires explicit approval. Track the simulated stages under **Latest order**.
 
 ## Try the hosted app
 
@@ -88,11 +92,11 @@ The public GitHub Actions workflow runs `npm run check:public` with disposable P
 
 Live evaluations keep one provider request per approved slot at most. Reports distinguish local resolutions, interrupted attempts, retries and first-pass results. Gemini usage comes from the response metadata when available. For optional estimates set `GEMINI_RATES_JSON` to JSON with the exact model string, an ISO date and numeric input, cached and output rates in USD per million tokens. Missing usage or pricing leaves the estimate unknown. Billing is separate.
 
-### Local integration results on 25 December 2026
+### Local integration results on 26 December 2026
 
-The integrated branch passed 101 of 101 automated checks with PostgreSQL 17.12 and PGlite, including 36 new feature checks and 15 separately authored walkthrough cases. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked two independent accounts, a shared order, a two-dish receipt, profile edits, history, simulated speech events and widths from 320 through 1280 pixels.
+The redesigned branch passed 109 of 109 automated checks with PostgreSQL 17.12 and PGlite, including 15 separately authored walkthrough cases. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked independent accounts, shared cart edits across 19 eligible Hyderabad listings, host checkout, dish variants, undo, reordering, saved addresses, favourites, simulated speech events and widths from 320 through 1280 pixels.
 
-The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 19 ms median and 54 ms p95 in a run alongside other tests. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
+The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 15 ms median and 24 ms p95 in a run alongside other tests. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 
 ### Earlier benchmark
 

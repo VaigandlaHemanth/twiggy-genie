@@ -1,5 +1,7 @@
 // Small, consistent line icons. Buttons supply the accessible names.
 const paths={
+  heart:'M20.8 5.9a5.3 5.3 0 0 0-7.5 0L12 7.2l-1.3-1.3a5.3 5.3 0 0 0-7.5 7.5L12 22l8.8-8.6a5.3 5.3 0 0 0 0-7.5Z',
+  repeat:'M4 10a8 8 0 1 1 1.7 7.3M4 4v6h6',
   pin:'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-1a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v1',
   group:'M15 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM5 20v-1a6.5 5 0 0 1 13 0v1M18 5a3 3 0 0 1 0 6M19 14q3 1 3 5M5 5a3 3 0 0 0 0 6M4 14q-3 1-3 5',

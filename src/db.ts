@@ -49,6 +49,17 @@ export async function migrate(db: Db) {
     'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_digest text',
     'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS password_hash text',
     'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS delivery_address text',
+    'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS display_name text',
+    `CREATE TABLE IF NOT EXISTS saved_places (
+       id uuid PRIMARY KEY, user_id uuid REFERENCES accounts(user_id) ON DELETE CASCADE,
+       label text NOT NULL, city text NOT NULL, address text NOT NULL,
+       UNIQUE(user_id,city,address))`,
+    `CREATE TABLE IF NOT EXISTS favourite_restaurants (
+       user_id uuid REFERENCES accounts(user_id) ON DELETE CASCADE, restaurant_id text REFERENCES restaurants(id) ON DELETE CASCADE,
+       PRIMARY KEY(user_id,restaurant_id))`,
+    `CREATE TABLE IF NOT EXISTS last_cart_edit (
+       user_id uuid PRIMARY KEY REFERENCES accounts(user_id) ON DELETE CASCADE,
+       version integer NOT NULL, previous jsonb NOT NULL, expires_at timestamptz NOT NULL)`,
     'CREATE UNIQUE INDEX IF NOT EXISTS accounts_email ON accounts(email_digest)',
     'CREATE TABLE IF NOT EXISTS browser_sessions (digest text PRIMARY KEY, user_id uuid NOT NULL REFERENCES accounts(user_id), expires_at timestamptz NOT NULL)',
     'CREATE INDEX IF NOT EXISTS session_expiry ON browser_sessions(expires_at)',
@@ -64,6 +75,7 @@ export async function migrate(db: Db) {
     `CREATE TABLE IF NOT EXISTS group_members (
        group_id uuid REFERENCES group_drafts(id) ON DELETE CASCADE, user_id uuid REFERENCES accounts(user_id),
        items jsonb NOT NULL DEFAULT '{}', PRIMARY KEY(group_id,user_id))`,
+    'ALTER TABLE group_members ADD COLUMN IF NOT EXISTS joined_at timestamptz NOT NULL DEFAULT now()',
     'CREATE INDEX IF NOT EXISTS groups_by_member ON group_members(user_id)',
     `CREATE TABLE IF NOT EXISTS group_receipts (
        id uuid PRIMARY KEY, group_id uuid NOT NULL REFERENCES group_drafts(id), version integer NOT NULL,

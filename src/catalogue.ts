@@ -90,7 +90,7 @@ export const searchOutput=z.object({
   eta_basis:z.literal('simulated_city_centre'),
   restaurants:z.array(z.object({
     id:restaurantSchema.shape.id,name:z.string(),cuisine:z.string(),rating:z.number(),
-    travel_minutes:z.number().int(),matching_dish_count:z.number().int(),dishes:z.array(searchDish),
+    starting_price_paise:z.number().int().optional(),travel_minutes:z.number().int(),matching_dish_count:z.number().int(),dishes:z.array(searchDish),
   })),
 });
 export async function searchRestaurants(db:Db,p:Profile,raw:unknown):Promise<z.infer<typeof searchOutput>>{
@@ -123,6 +123,8 @@ export async function searchRestaurants(db:Db,p:Profile,raw:unknown):Promise<z.i
   }
   for(const r of matched.values()){
     r.dishes.sort((a,b)=>a.eta_minutes-b.eta_minutes||a.price_paise-b.price_paise||a.id.localeCompare(b.id));
+    // A fast dish need not be the most affordable matching option.
+    r.starting_price_paise=Math.min(...r.dishes.map(d=>d.price_paise));
     r.dishes=r.dishes.slice(0,3);
   }
   const restaurants=[...matched.values()].sort((a,b)=>a.dishes[0]!.eta_minutes-b.dishes[0]!.eta_minutes||b.rating-a.rating||a.id.localeCompare(b.id)).slice(0,f.limit);

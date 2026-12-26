@@ -3,7 +3,7 @@ import express,{type Request,type Response} from 'express';
 import {z} from 'zod';
 import {digest,type Actor} from './auth.js';
 import {browserProfile} from './catalogue.js';
-import {approveInput,confirmCheckout,showPreview} from './commerce.js';
+import {changeCart,approveInput,confirmCheckout,showPreview} from './commerce.js';
 import type {Db} from './db.js';
 import {commerceTools,menuTool} from './tools.js';
 import {requestOrigin} from './hosting.js';
@@ -11,6 +11,7 @@ import {credentials,hashPassword,matchesPassword} from './passwords.js';
 
 import {orderHistory} from './orders.js';
 import {groupRoutes} from './groups.js';
+import {savedRoutes,addressLine,displayName} from './saved.js';
 import {suggestions} from './suggestions.js';
 
 export type Features={groups:boolean;voice:boolean;weather:boolean};
@@ -20,7 +21,7 @@ export const featureFlags=():Features=>({
 const secret=()=>randomBytes(32).toString('base64url');
 const keySchema=z.object({key:z.string().regex(/^[a-zA-Z0-9_-]{43}$/)}).strict();
 const signupSchema=credentials.extend({
-  address:z.string().trim().min(3).max(120).regex(/^[^\r\n\x00]+$/),
+  address:addressLine,display_name:displayName.optional(),
   profile:browserProfile
 });
 const lifetime=8*60*60*1000;
@@ -90,9 +91,9 @@ export function browserRoutes(db:Db,features=featureFlags()){
       await db.query(`WITH created AS (
         INSERT INTO eval_users(id,token_digest,profile,expires_at,scope)
         VALUES($1,$2,$3::jsonb,'infinity','interactive') RETURNING id)
-        INSERT INTO accounts(user_id,email_digest,password_hash,delivery_address)
-        SELECT id,$4,$5,$6 FROM created`,
-        [id,digest(secret()),JSON.stringify(profile),digest(email),passwordHash,address]);
+        INSERT INTO accounts(user_id,email_digest,password_hash,delivery_address,display_name)
+        SELECT id,$4,$5,$6,$7 FROM created`,
+        [id,digest(secret()),JSON.stringify(profile),digest(email),passwordHash,address,input.data.display_name??null]);
     }catch(err){
       if((err as {code?:string})?.code==='23505'){
         res.status(409).json({error:'ACCOUNT_UNAVAILABLE'});return;
@@ -100,7 +101,7 @@ export function browserRoutes(db:Db,features=featureFlags()){
       throw err;
     }
     await signIn(db,id,res);
-    res.status(201).json({profile,address});
+    res.status(201).json({profile,address,display_name:input.data.display_name});
   });
   router.post('/login',async(req,res)=>{
     const user=await loginAccount(db,req.body);
@@ -121,11 +122,16 @@ export function browserRoutes(db:Db,features=featureFlags()){
   });
   router.get('/me',async(_req,res)=>{
     const actor:Actor=res.locals.actor;
-    const [account]=await db.query<{address:string|null;last_order_id:string|null}>(`
-      SELECT delivery_address AS address,
+    const [account]=await db.query<{address:string|null;display_name:string|null;last_order_id:string|null}>(`
+      SELECT delivery_address AS address,display_name,
         (SELECT id FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1) AS last_order_id
       FROM accounts WHERE user_id=$1`,[actor.id]);
-    res.json({profile:actor.profile,address:account?.address??undefined,last_order_id:account?.last_order_id??undefined});
+    res.json({profile:actor.profile,display_name:account?.display_name??undefined,address:account?.address??undefined,last_order_id:account?.last_order_id??undefined});
+  });
+  router.use('/saved',savedRoutes(db));
+  router.post('/cart/change',async(req,res)=>{
+    const result=await changeCart(db,res.locals.actor,req.body);
+    res.status(result.status==='ok'?200:409).json(result);
   });
   router.get('/features',(_req,res)=>{res.json(features);});
   if(features.groups) router.use('/groups',groupRoutes(db));
@@ -137,14 +143,14 @@ export function browserRoutes(db:Db,features=featureFlags()){
     res.json({status:'ok'});
   });
   router.patch('/profile',async(req,res)=>{
-    const p=signupSchema.pick({profile:true,address:true}).strict().safeParse(req.body);
+    const p=signupSchema.pick({profile:true,address:true,display_name:true}).strict().safeParse(req.body);
     if(!p.success){res.status(400).json({error:'INVALID_PROFILE'});return;}
     const actor:Actor=res.locals.actor;
     const updated=await db.transaction!(async tx=>{
       const [changed]=await tx.query(`UPDATE eval_users SET profile=$2::jsonb,profile_version=profile_version+1
         WHERE id=$1 AND profile_version=$3 RETURNING id`,[actor.id,JSON.stringify(p.data.profile),actor.profile_version]);
       if(!changed) return false;
-      await tx.query('UPDATE accounts SET delivery_address=$2 WHERE user_id=$1',[actor.id,p.data.address]);
+      await tx.query('UPDATE accounts SET delivery_address=$2,display_name=coalesce($3,display_name) WHERE user_id=$1',[actor.id,p.data.address,p.data.display_name??null]);
       await tx.query('UPDATE carts SET version=version+1 WHERE user_id=$1',[actor.id]);
       await tx.query('DELETE FROM chat_memory WHERE user_id=$1',[actor.id]);
       return true;

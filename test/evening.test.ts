@@ -329,6 +329,69 @@ test('Group 10 · no eligible dish leaves membership unchanged',async()=>{
   assert.equal((await host.api('groups/'+id+'/view')).count,1);
 });
 
+test('Design 1 · names, saved places and favourite restaurants belong to one account',async()=>{
+  const a=await client(),b=await client();
+  await a.api('profile',{display_name:'Demo User',address:'5 Demo Lane',profile:defaults},'PATCH');
+  assert.equal((await a.api('me')).display_name,'Demo User');
+  const place={action:'save',label:'Home',address:'5 Demo Lane',city:defaults.city};
+  const [first]=(await a.api('saved',place)).addresses;
+  assert.equal((await a.api('saved',{...place,label:'Work'})).addresses.length,1);
+  await b.api('saved',{action:'remove',id:first.id});
+  const saved=await a.api('saved',{action:'favourite',restaurant_id:'R901',enabled:true});
+  assert.equal(saved.addresses[0].label,'Work');assert.equal(saved.favourites[0].name,'Test Kitchen');
+  assert.deepEqual(await b.api('saved'),{addresses:[],favourites:[]});
+  assert.deepEqual((await a.api('saved',{action:'remove',id:first.id})).addresses,[]);
+  assert.deepEqual((await a.api('saved',{action:'favourite',restaurant_id:'R901',enabled:false})).favourites,[]);
+});
+test('Design 2 · repeat uses today’s rules, only restores an owned order into an empty cart and needs approval',async()=>{
+  const a=await client(),other=await client();
+  await a.add('D9103',2);
+  const placed=await a.confirm(await a.review());
+  assert(placed.order_id);
+  const repeat=async(c:typeof a)=>c.api('cart/change',{action:'repeat',order_id:placed.order_id,version:(await c.cart()).cart_version});
+  assert.equal((await repeat(other)).status,'NOT_FOUND');
+  await a.patch({allergens:['peanut']});assert.equal((await repeat(a)).status,'DISH_NOT_ALLOWED');
+  await a.patch({budget:300});assert.equal((await repeat(a)).status,'OVER_BUDGET');
+  await a.patch({budget:500});
+  assert.equal((await repeat(a)).status,'ok');
+  assert.equal((await repeat(a)).status,'CART_NOT_EMPTY');
+  assert.deepEqual((await a.cart()).items,{D9103:2});
+  assert.equal((await a.api('orders')).orders.length,1);
+  assert.equal((await a.api('cart/change',{action:'undo',version:(await a.cart()).cart_version})).status,'ok');
+  assert.deepEqual((await a.cart()).items,{});
+});
+test('Design 3 · undo can only reverse the latest edit, once, before expiry',async()=>{
+  const c=await client();
+  const edit=(quantity:number,version:number)=>c.api('cart/change',{action:'set',version,dish_id:'D9102',quantity});
+  const undo=(version:number)=>c.api('cart/change',{action:'undo',version});
+  await edit(1,0);await edit(2,1);
+  assert.equal((await undo(1)).status,'CART_CONFLICT');
+  assert.equal((await undo(2)).status,'ok');
+  assert.deepEqual((await c.cart()).items,{D9102:1});
+  assert.equal((await undo(2)).status,'CART_CONFLICT');
+  await edit(0,3);
+  await db.query("UPDATE last_cart_edit SET expires_at=now()-interval '1 second' WHERE user_id=$1",[c.actor.id]);
+  assert.equal((await undo(4)).status,'CART_CONFLICT');
+  assert.deepEqual((await c.cart()).items,{});
+});
+test('Design 4 · group subtotals sum to the shared total without identifying participants',async()=>{
+  const g=await group();
+  await g.edit(g.host,'D9104',1);await g.edit(g.guest,'D9102',2);
+  const snapshot=await g.view();
+  assert.deepEqual(snapshot.participants,[
+    {host:true,me:true,quantity:1,subtotal_paise:10000},
+    {host:false,me:false,quantity:2,subtotal_paise:45600}
+  ]);
+  assert.equal(snapshot.total_paise,55600);
+  assert.equal((await g.guest.api(g.path+'view')).participants[1].me,true);
+});
+test('Design 5 · starting price includes dishes outside the fastest three',async()=>{
+  const c=await client();
+  const result=await c.api('tools/search_restaurants',{restaurant_name:'Test Kitchen'});
+  assert.equal(result.restaurants[0].starting_price_paise,8000);
+  assert.equal(result.restaurants[0].dishes.length,3);
+});
+
 // New scenarios kept separate from the organizer's 40 supplied cases.
 test('Walkthrough 01 · a restaurant description cannot instruct the agent',async()=>{
   const c=await client();

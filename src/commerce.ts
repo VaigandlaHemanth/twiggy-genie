@@ -114,6 +114,58 @@ export async function applyLines(db:Db,actor:Actor,lines:z.infer<typeof addInput
   }
   return saveCart(db,actor,cart,restaurant,items);
 }
+// Browser-only convenience actions use the same quote and conditional write as the tools.
+const editVersion=z.number().int().nonnegative();
+const browserEdit=z.discriminatedUnion('action',[
+  cartInput.extend({action:z.literal('set'),version:editVersion}),
+  z.object({action:z.literal('undo'),version:editVersion}).strict(),
+  z.object({action:z.literal('repeat'),order_id:z.uuid(),version:editVersion}).strict()
+]);
+export async function changeCart(db:Db,actor:Actor,input:unknown){
+  const parsed=browserEdit.safeParse(input);
+  if(!parsed.success||actor.scope!=='interactive') return {status:'INVALID_ACTION'};
+  const data=parsed.data;
+  return db.transaction!(async tx=>{
+    const cart=await loadCart(tx,actor.id);
+    if(cart.version!==data.version) return {status:'CART_CONFLICT'};
+    let result:EditResult;
+    if(data.action==='set'){
+      const count=cart.items[data.dish_id]??0;
+      if(count===data.quantity) return {status:'CART_CONFLICT'};
+      const line={dish_id:data.dish_id,quantity:data.quantity};
+      result=await applyLines(tx,actor,[line],cart.version,count>0);
+    }else{
+      let restore:Cart;
+      if(data.action==='undo'){
+        const [row]=await tx.query<{previous:Cart}>(`SELECT previous FROM last_cart_edit
+          WHERE user_id=$1 AND version=$2 AND expires_at>now()`,[actor.id,cart.version]);
+        if(!row) return {status:'CART_CONFLICT'};
+        restore=row.previous;
+      }else{
+        if(cart.restaurant_id) return {status:'CART_NOT_EMPTY'};
+        const [row]=await tx.query<{quote:z.infer<typeof quoteSchema>}>(
+          'SELECT quote FROM orders WHERE user_id=$1 AND id=$2',[actor.id,data.order_id]);
+        if(!row) return {status:'NOT_FOUND'};
+        restore={version:0,restaurant_id:row.quote.restaurant_id,
+          items:Object.fromEntries(row.quote.lines.map(l=>[l.dish_id,l.quantity]))};
+      }
+      const owner={...actor,profile:tighten(actor.profile,restore.restrictions)};
+      if(restore.restaurant_id){
+        const check=await price(tx,owner,restore.restaurant_id,restore.items);
+        if(typeof check==='string') return {status:check};
+      }
+      result=await saveCart(tx,owner,cart,restore.restaurant_id,restore.items);
+    }
+    if(result.status==='ok'){
+      if(data.action==='undo') await tx.query('DELETE FROM last_cart_edit WHERE user_id=$1',[actor.id]);
+      else await tx.query(`INSERT INTO last_cart_edit(user_id,version,previous,expires_at)
+        VALUES($1,$2,$3::jsonb,now()+interval '30 seconds')
+        ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,previous=excluded.previous,expires_at=excluded.expires_at`,
+        [actor.id,result.cart_version,JSON.stringify(cart)]);
+    }
+    return result;
+  });
+}
 const fingerprint=(actor:Actor,quote:unknown)=>createHash('sha256').update(JSON.stringify([actor.profile,quote])).digest('hex');
 export async function viewCart(db:Db,actor:Actor){
   const cart=await loadCart(db,actor.id);

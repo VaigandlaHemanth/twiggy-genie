@@ -1,0 +1,171 @@
+/* Signup and the personalised home screen */
+#join>section,.credentials,.addressForm{display:grid;gap:16px;min-width:0}
+.steps{display:flex;gap:6px}
+.steps i{background:var(--line);height:4px;border-radius:8px;flex:1}
+.steps i:first-child,#join:has(#credentialsStep[hidden]) .steps i{background:#479066}
+#join .eyebrow{color:var(--green);font-weight:650;letter-spacing:.03em}
+#join h2{margin:-10px 0 0}
+#preferencesStep{position:relative}
+.stepBack{position:absolute;right:0;top:-8px;color:var(--green);border:none;padding:6px;background:transparent}
+#join :is(input:not([type=checkbox]),select){font-size:16px}
+#join .note{line-height:1.55}
+.heroCopy{padding:28px 4%;width:68%}
+#greeting{margin:18px 0 2px;color:#e2efdb;font-size:16px;font-weight:550;overflow-wrap:anywhere;max-width:100%}
+#mealHeading{margin:0;font-size:clamp(39px,4.4vw,62px);line-height:1.1;letter-spacing:-.045em}
+#dietSummary{margin:9px 0 19px;color:#e0eddb;font-size:15px}
+#chat input,#search input{font-size:16px;min-width:0}
+#chat button{background:var(--green);color:white;font-size:24px}
+#chat button:hover{background:#193026}
+#chatOptions{gap:6px 18px;max-width:610px;font-size:14px}
+#chatOptions #forget,#voicePanel summary{cursor:pointer;font-weight:550;padding:4px 0;border:0;color:#f8fce9;background:transparent}
+#chatOptions #forget:hover,#voicePanel summary:hover{color:var(--lime)}
+#voicePanel[open]{width:100%}
+#voicePanel #voice{margin:10px 0}
+#voiceStatus{color:#d2e2d9;font-size:14px}
+#mode{font-size:13px;color:#c2d6ca;margin-left:auto}
+#prompts{display:contents}
+.extras{margin:16px 0 10px;gap:9px}
+.extras button{font-size:14px;min-height:39px;padding:8px 14px;font-weight:580}
+#prompts button{background:#eef4e4;border-color:#d2e3c3}
+#prompts button:hover{background:#e0f2ca}
+.extras button:active,.variant:active,.quantity button:active{transform:scale(.96)}
+#account .initials{color:#10412f;font-weight:720;font-size:14px}
+#account:has(.initials){padding-left:6px}
+#account .initials,.miniAvatar{display:grid;place-items:center;border-radius:50%;background:#d9f39d;width:31px;height:31px}
+#account:has(.initials) .initials{margin-block:-5px}
+.avatar{font-weight:700}
+.savedRow{min-width:0;overflow-wrap:anywhere}
+.savedRow+.savedRow,.savedRow+.addressForm{padding-top:16px;border-top:1px solid var(--line)}
+.savedRow .row{border:0;gap:6px}
+.savedRow .textAction{padding:6px}
+.historyButtons{display:flex;gap:10px;margin-top:10px}
+.historyButtons button{padding:9px 15px;font-size:14px}
+#editForm>label input{padding-block:9px}
+.photo.more.fresh:before{background-image:url('/specialties.webp')}
+#results .meta{flex-wrap:wrap;gap:4px 8px}
+.starting{font-size:14px;font-weight:600}
+.starting:before{content:'·';padding-right:8px}
+.favourite{border:none;display:grid;place-items:center;background:white;width:38px;height:38px;border-radius:50%;color:var(--green);padding:0;flex:none}
+.favourite[aria-pressed=true]{color:#bc413a}
+.favourite[aria-pressed=true] .icon{fill:currentColor}
+.cover .favourite{position:absolute;right:10px;top:10px;z-index:1;box-shadow:0 2px 12px #091c1724}
+.favourite:hover{background:#fff4ef}
+.card[aria-busy=true] .cover:after{content:'Opening menu…';position:absolute;inset:0;display:grid;place-items:center;background:#122d25ad;color:white;text-align:center;font-size:14px}
+.menuOpen:not(.chatMenu) #genie{display:none}
+.menuOpen:not(.chatMenu) :is(#trace,#choices){display:none}
+#results .dishFamily{padding:20px 0;border-top:1px solid var(--line)}
+.menuLines .dishFamily:first-child{border:0}
+#results .dishFamily h4{padding:0;font-size:19px;line-height:1.3}
+#results .selectedDish .row{border:0;padding:0}
+.variants{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0 15px}
+.variant{display:inline-flex;align-items:center;gap:6px;font-weight:500;font-size:14px;padding:8px 12px;border-radius:12px;min-height:38px;line-height:1.3;letter-spacing:0}
+.variant[aria-pressed=true]{color:var(--green);background:#edf6e8;box-shadow:inset 0 0 0 1px var(--green);border-color:var(--green);font-weight:650}
+.variantCount{border-radius:30px;background:var(--green);color:white;font-size:12px;padding:1px 5px;min-width:18px}
+.selectedDish .row strong{font-size:17px}
+.selectedDish .note,.selectedDish small,#cart .note{font-size:14px;line-height:1.45}
+#results .selectedDish small{margin-top:4px;font-size:14px}
+#results .specialties{font-size:14px}
+.timeline{counter-reset:stage;list-style:none;display:grid;gap:0;margin:0 4px;padding:0}
+.timeline li{position:relative;font-size:15px;padding:0 0 12px 28px;color:var(--muted)}
+.timeline li:last-child{padding-bottom:0}
+.timeline li:before{content:"";position:absolute;top:6px;left:0;width:9px;height:9px;border-radius:50%;background:#d9e1dc}
+.timeline li:not(:last-child):after{content:"";position:absolute;top:15px;left:4px;height:calc(100% - 9px);width:2px;background:var(--line)}
+.timeline li.done:before,.timeline li.done:not([aria-current]):after{background:var(--green)}
+.timeline li.done{color:var(--green)}
+.timeline li[aria-current]{font-weight:720}
+.timeline li[aria-current]:before{box-shadow:0 0 0 5px #e2f1d5}
+#undo{position:fixed;z-index:5;bottom:22px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:15px;padding:7px 9px 7px 18px;border-radius:16px;background:#17362d;box-shadow:0 8px 30px #051b1f30;color:white;font-size:14px;max-width:94vw;width:max-content}
+#undo button{border:0;background:transparent;color:var(--lime);font-weight:680;padding:8px 12px}
+body:has(dialog[open]) #undo,body:has(#notice:not([hidden])) #undo{display:none}
+.skeleton{height:230px;border-radius:19px;background:linear-gradient(100deg,#e6ebe1 32%,#fafbf7 50%,#e6ebe1 68%);background-size:240% 100%}
+@media(prefers-reduced-motion:no-preference){
+  .skeleton{animation:shimmer 1.55s linear infinite}
+  .quantity.actions,.selectedDish .row,#join>section,.favourite[aria-pressed=true]{animation:arrive .18s ease-out}
+  button{transition:transform .14s ease,background-color .16s ease,box-shadow .16s ease}
+  @keyframes arrive{from{transform:translateY(3px);opacity:.6}}
+  @keyframes shimmer{to{background-position:-240% 0}}
+}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
+/* Separate working areas for the shared cart, participants and the picker. */
+dialog.groupPage{width:min(910px,95vw);max-height:92dvh;min-width:0;padding:28px}
+.groupPage .top{margin-bottom:16px}
+.groupPage #body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 24px;align-items:start}
+.groupPage .checks{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.groupPage .stack{grid-column:2;grid-row:2/5}
+.participants,.sharedBasket{grid-column:1;min-width:0}
+.groupPage h3{font-size:17px;margin:0 0 11px}
+.member{display:flex;align-items:center;gap:10px;padding:9px 0;font-size:14px}
+.member>strong{margin-left:auto}
+.member small{display:block;font-size:13px}
+.miniAvatar{width:38px;height:38px;color:#183d2f;font-weight:650}
+.member:nth-child(3n) .miniAvatar{background:#ffdeb9;color:#783718}
+.member:nth-child(3n+1) .miniAvatar{background:#dce8fa;color:#29435f}
+.groupPage .groupLines .row{align-items:center}
+.groupPage .groupLines .note{font-size:14px}
+.groupPage .groupPicker{padding:16px}
+.groupPage .groupPicker .dark{min-height:45px}
+.groupPage .sharing{overflow-wrap:anywhere}
+@media(max-width:890px){
+  #undo{bottom:calc(88px + env(safe-area-inset-bottom))}
+  .heroCopy{width:72%;padding:23px 4%}
+}
+@media(max-width:700px){
+  dialog.groupPage{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;padding:0 5% calc(26px + env(safe-area-inset-bottom))}
+  .groupPage .top{position:sticky;top:0;z-index:2;padding:18px 0 14px;margin:0 0 15px;border-bottom:1px solid var(--line);background:white}
+  .groupPage #body{grid-template-columns:minmax(0,1fr);gap:12px}
+  .groupPage .stack,.groupPage .checks{grid-column:1;grid-row:auto}
+  .groupPage .checks{display:grid;gap:3px;padding:12px}
+  .groupPage .participants{display:flex;overflow:auto;gap:12px}
+  .participants h3{position:absolute;clip-path:inset(50%)}
+  .member{flex-shrink:0;display:grid;grid-template-columns:auto auto;gap:1px 8px;padding:8px 13px;border:1px solid var(--line);border-radius:15px}
+  .member small{display:none}
+  .member .miniAvatar{grid-row:span 2}
+  .member>strong{margin-left:0;font-weight:500}
+  .groupPage .sharedBasket{grid-row:3}
+  .groupPage h3{margin-bottom:4px}
+  #account:has(.initials){padding:0}
+  .heroCopy{width:100%;padding:22px 5%}
+  .heroArt{width:41%;top:10%;right:-9%}
+  #greeting,#mealHeading{max-width:70%}
+  #greeting{font-size:14px;margin-top:16px}
+  #mealHeading{font-size:38px}
+  #dietSummary{font-size:14px;max-width:83%;margin:10px 0 15px}
+  #chatOptions{gap:5px 12px}
+  .extras{flex-wrap:nowrap;overflow-x:auto;padding:0 1px 7px}
+  .extras button{flex:none}
+  .skeleton{height:130px}
+  .variant{padding:8px 11px}
+  .selectedDish .note,#results .selectedDish small{font-size:13.5px}
+  .cover .favourite{width:34px;height:34px;right:6px;top:6px}
+  .cover .favourite .icon{width:18px}
+  #results .specialties,.starting{font-size:13px}
+  #join>section,.credentials{gap:14px}
+  #editForm>label input{padding-block:10px}
+}
+@media(max-width:480px){
+  #mealHeading{font-size:35px}
+  #dietSummary{max-width:none;font-size:13px}
+  #greeting{max-width:68%;font-size:14px}
+  .heroArt{top:19%;right:-10%;width:42%}
+  #chatOptions{margin-top:8px}
+  #dietSummary{line-height:1.35}
+  .menuOpen #undo{bottom:calc(80px + env(safe-area-inset-bottom))}
+  .modes{gap:6px}.modes button{font-size:13px;padding:7px 12px}
+  #chatOptions{font-size:13px}
+  #chatOptions #forget{font-size:13px}
+  .extras{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;overflow:visible}
+  .extras button{min-width:0;font-size:13px;padding:9px 5px}
+  .extras:has(#prompts.returning:not([hidden])):has(#groups:not([hidden])) #groups{grid-column:1/-1}
+  .extras:has(#prompts:not(.returning)):has(#groups[hidden]) #picks{grid-column:1/-1}
+  .menuOpen .extras{display:none}
+  .heroCopy{padding:20px 5%}
+  .selectedDish .rating{font-size:12px}
+  .selectedDish .note{font-size:13px}
+  #results .selectedDish small{font-size:13px}
+}
+@media(max-width:375px){
+  #mealHeading{font-size:32px}
+  .heroArt{width:39%;right:-10%;top:18%}
+  #mode{font-size:12px}
+  #chatOptions{gap:5px 7px}
+}

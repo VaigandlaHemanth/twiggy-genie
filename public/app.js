@@ -1,3 +1,4 @@
+import {families,dishFamily,menuControls} from './menu.js';
 import {icon,counter} from './controls.js';
 import {voiceControls} from './voice.js';
 import {groupControls} from './group.js';
@@ -8,6 +9,9 @@ const label=x=>labels[x]??x[0].toUpperCase()+x.slice(1).replaceAll('_',' ');
 const list=a=>a.map(label).join(', ');
 const errors={
   GROUP_UNAVAILABLE:'This group has expired, ended or is unavailable to this account.',
+  CART_NOT_EMPTY:'Review or empty your cart before ordering again.',
+  RESTAURANT_UNAVAILABLE:'This restaurant is unavailable for your current location.',
+  INVALID_ACTION:'Please check the details and try again.',
   BAD_INVITE:'Paste the full invitation link from this Twiggy site.',
   NO_GROUP_MENU:'No dishes fit the whole group’s preferences at this restaurant. Try another restaurant.',
   GROUP_CONFLICT:'Check the group’s city, combined preferences, quantity and budget. The shared cart is unchanged.',
@@ -24,7 +28,8 @@ const errors={
   TOO_LATE_TO_CANCEL:'This order has already been dispatched.',SIGN_IN_REQUIRED:'Your session expired. Sign in again.',
   INVALID_PROFILE:'Check your email, address and preferences. Use at least 12 characters for your password.',ETA_EXCEEDED:'The delivery estimate exceeds your time limit.'
 };
-let features={},incoming;
+let features={},incoming,nickname='',saved={addresses:[],favourites:[]};
+let cartVersion=0,undoTimer;
 let quantities={},cartRead=0,cartEdits=Promise.resolve(),currentMenu;
 const sync='BroadcastChannel' in window?new BroadcastChannel('twiggy-cart'):null;
 sync?.addEventListener('message',()=>{if(profile) run(null,cart);});
@@ -87,6 +92,7 @@ function modal(title,...nodes){
   $('dialogTitle').textContent=title;
   $('body').replaceChildren(...nodes);
   $('dialogError').hidden=true;
+  $('modal').classList.toggle('groupPage',title==='Group order');
   if(!$('modal').open) $('modal').showModal();
 }
 function clearReview(){
@@ -102,6 +108,7 @@ function clearChoices(){
   $('choices').replaceChildren();$('choices').hidden=true;
 }
 function reset(){
+  hideUndo();nickname='';saved={addresses:[],favourites:[]};cartVersion=0;signupStep(false);
   speech.reset();groups.stop();clearChoices();features={};
   clearTimeout(timer);profile=address=latest=undefined;
   for(const id of ['join','login','oldLogin']) $(id).reset();
@@ -126,13 +133,30 @@ for(const name of ['dairy','gluten','soy','peanut','tree_nut','egg','shellfish']
   const l=el('label'),check=el('input');check.type='checkbox';check.name='avoid';check.value=name;
   l.append(check,label(name));$('allergens').append(l);
 }
-submit('join',async f=>{
-  const allergens=new FormData($('join')).getAll('avoid');
-  const profile={city:f.city,diet:f.diet,budget:Number(f.budget),allergens,
-    ...(f.eta?{max_eta_minutes:Number(f.eta)}:{})};
-  const data=await api('signup',{email:f.email,password:f.password,address:f.address,profile});
-  await enter(data);
-});
+function signupStep(second){
+  $('credentialsStep').hidden=second;$('preferencesStep').hidden=!second;
+  if(!$('entry').hidden) $('join').scrollIntoView({block:'nearest'});
+}
+$('stepBack').onclick=()=>{signupStep(false);$('join').elements.display_name.focus();};
+$('join').onsubmit=e=>{
+  e.preventDefault();
+  const first=!$('credentialsStep').hidden;
+  const step=first?$('credentialsStep'):$('preferencesStep');
+  for(const field of step.querySelectorAll('input,select')) if(!field.reportValidity()) return;
+  if(first){signupStep(true);$('join').elements.address.focus({preventScroll:true});return;}
+  run(step.querySelector('button.primary'),async()=>{
+    const fields=new FormData($('join')),f=Object.fromEntries(fields);
+    const profile={city:f.city,diet:f.diet,budget:Number(f.budget),allergens:fields.getAll('avoid'),
+      ...(f.eta?{max_eta_minutes:Number(f.eta)}:{})};
+    try{
+      const data=await api('signup',{email:f.email,password:f.password,display_name:f.display_name,address:f.address,profile});
+      await enter(data);
+    }catch(e){
+      if(['ACCOUNT_UNAVAILABLE','INVALID_PROFILE'].includes(e.message)) signupStep(false);
+      throw e;
+    }
+  });
+};
 async function login(credentials){
   await api('login',credentials);
   await enter(await api('me'));
@@ -141,13 +165,16 @@ submit('login',login);
 submit('oldLogin',f=>login({key:f.key.trim()}));
 async function enter(me){
   for(const id of ['join','login','oldLogin']) $(id).reset();
-  features=await api('features');
+  [features,saved]=await Promise.all([api('features'),api('saved')]);
+  nickname=me.display_name||'';
+  $('voicePanel').hidden=!features.voice;$('voicePanel').open=false;
   $('groups').hidden=!features.groups;
   $('voice').hidden=$('voiceStatus').hidden=!features.voice;
   const health=await (await fetch('/healthz')).json();
-  $('mode').textContent=health.mode==='gemini'?'Gemini':'Local test mode';
+  $('mode').textContent=health.mode==='gemini'?'Gemini':'Local demo';
   profile=me.profile;address=me.address;latest=me.last_order_id;
   $('entry').hidden=true;$('shop').hidden=$('account').hidden=false;
+  switchMode(true);personalise();hideUndo();
   $('track').hidden=!latest;$('city').textContent=profile.city;
   $('location').hidden=false;$('demoLabel').hidden=true;$('location').title='Edit delivery location';
   $('summary').replaceChildren(...[
@@ -155,9 +182,46 @@ async function enter(me){
     ['Diet',label(profile.diet)],['Avoiding',list(profile.allergens)||'None'],['Budget',money(profile.budget*100)],
     ['Max ETA',profile.max_eta_minutes?profile.max_eta_minutes+' min':'Any']
   ].map(([key,value])=>row(key,value)));
+  loading();
   await Promise.all([search(),cart()]);
   window.scrollTo(0,0);
   await route();
+}
+function loading(){
+  $('results').setAttribute('aria-busy','true');
+  $('results').replaceChildren(...Array.from({length:3},()=>el('div',undefined,'skeleton')));
+}
+function personalise(){
+  const hour=Number(new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata'}).format(new Date()));
+  const period=hour<12?'morning':hour<17?'afternoon':'evening';
+  const meal=hour<6?'a snack':hour<11?'breakfast':hour<16?'lunch':hour<18?'a snack':'dinner';
+  const first=nickname.split(/\s+/)[0];
+  $('greeting').textContent='Good '+period+(first?', '+first:'');
+  $('mealHeading').replaceChildren('What’s for ',el('em',meal+'?'));
+  $('dietSummary').textContent=[label(profile.diet),'Up to '+money(profile.budget*100),
+    profile.allergens.length?'Avoiding '+list(profile.allergens):'',profile.max_eta_minutes?profile.max_eta_minutes+' min max':''].filter(Boolean).join(' · ');
+  const account=$('account');account.querySelector('.initials')?.remove();
+  account.querySelector('.icon').style.display=nickname?'none':'';
+  if(nickname) account.prepend(el('span',initials(),'initials'));
+  const prompt=(title,request)=>button(title,()=>{
+    switchMode(true);
+    const field=$('chat').elements.message;field.value=request;field.focus();
+  },'example');
+  const cap=Math.min(300,profile.budget);
+  const time=Math.min(profile.max_eta_minutes??20,20);
+  const dish=profile.diet==='nonveg'?'biryani':profile.diet==='jain'?'Jain dishes':'veg biryani';
+  const examples=[prompt('Under '+money(cap*100),'Show '+dish+' under '+money(cap*100)),
+    prompt('Within '+time+' min','Show '+dish+' within '+time+' minutes')];
+  if(latest){
+    const again=button('Order again',async()=>repeatOrder((await api('orders')).orders[0]));
+    again.prepend(icon('repeat'));examples.push(again);
+  }
+  $('prompts').replaceChildren(...examples);
+  $('prompts').classList.toggle('returning',Boolean(latest));
+}
+function initials(){
+  const words=nickname.trim().split(/\s+/);
+  return [...new Set([0,words.length-1])].map(i=>Array.from(words[i])[0]).join('').toLocaleUpperCase();
 }
 $('account').onclick=()=>{
   const output=el('div');
@@ -168,9 +232,9 @@ $('account').onclick=()=>{
     button('Issue MCP token',async()=>{const {token}=await api('agent',{action:'issue'});output.replaceChildren(el('div',token,'key'));}),
     output,button('Revoke MCP token',async()=>{await api('agent',{action:'revoke'});output.textContent='Token revoked.';}));
   const overview=el('section',undefined,'profileSummary');
-  const avatar=el('span',undefined,'avatar');avatar.append(icon('user'));
+  const avatar=el('span',undefined,'avatar');avatar.append(nickname?initials():icon('user'));
   const destination=el('div');
-  destination.append(el('strong',profile.city),el('p',address||'Delivery city','address'));
+  destination.append(el('strong',nickname||profile.city),el('p',[address,nickname?profile.city:''].filter(Boolean).join(' · '),'address'));
   const facts=el('div',undefined,'facts');
   facts.append(el('span',label(profile.diet)),el('span',money(profile.budget*100)+' budget'));
   if(profile.max_eta_minutes) facts.append(el('span',profile.max_eta_minutes+' min max'));
@@ -181,14 +245,15 @@ $('account').onclick=()=>{
     const item=button(title,action,'actionLink');
     item.prepend(icon(glyph));item.append(icon('next'));return item;
   }
-  actions.append(entry('edit','Edit preferences',preferences),entry('receipt','Order history',()=>orderHistory()));
+  actions.append(entry('edit','Edit preferences',()=>preferences()),entry('pin','Saved addresses',addressBook),
+    entry('heart','Favourites',favourites),entry('receipt','Order history',()=>orderHistory()));
   if(features.groups) actions.append(entry('group','Group orders',groups.hub));
   advanced.className='advanced';
   modal('Account',overview,actions,advanced,
     button('Sign out',async()=>{await api('logout',{});reset();tab(true);},'signOut'));
 };
-$('editProfile').onclick=preferences;
-function preferences(){
+$('editProfile').onclick=()=>preferences();
+function preferences(placeToUse){
   const form=el('form');form.id='editForm';
   const field=$('join').elements.address.closest('label').cloneNode(true);
   const choices=$('join').querySelector('.split:not(.credentials)').cloneNode(true);
@@ -203,8 +268,10 @@ function preferences(){
   delivery.append(heading,place);
   choices.classList.add('foodFields');
   food.append(foodHeading,choices,allergens);
-  form.append(delivery,food,el('p','Changes reset chat and open receipts. Existing cart limits stay until you empty it.','note'),save);
-  for(const [key,val] of Object.entries({address:address??'',city:profile.city,diet:profile.diet,budget:profile.budget,eta:profile.max_eta_minutes??''})){
+  const name=$('join').elements.display_name.closest('label').cloneNode(true);
+  name.querySelector('input').value=nickname;
+  form.append(name,delivery,food,el('p','Changes reset chat and open receipts. Existing cart limits stay until you empty it.','note'),save);
+  for(const [key,val] of Object.entries({address:placeToUse?.address??address??'',city:placeToUse?.city??profile.city,diet:profile.diet,budget:profile.budget,eta:profile.max_eta_minutes??''})){
     form.elements[key].value=val;
   }
   for(const box of form.querySelectorAll('[name=avoid]')) box.checked=profile.allergens.includes(box.value);
@@ -212,7 +279,7 @@ function preferences(){
     e.preventDefault();
     run(save,async()=>{
       const data=new FormData(form),f=Object.fromEntries(data);
-      await api('profile',{address:f.address,profile:{city:f.city,diet:f.diet,budget:Number(f.budget),
+      await api('profile',{address:f.address,display_name:f.display_name,profile:{city:f.city,diet:f.diet,budget:Number(f.budget),
         allergens:data.getAll('avoid'),...(f.eta?{max_eta_minutes:Number(f.eta)}:{})}},'PATCH');
       $('modal').close();restaurants=[];$('search').reset();$('chat').reset();clearChoices();speech.reset();switchMode(false);
       await enter(await api('me'));
@@ -220,13 +287,91 @@ function preferences(){
   };
   modal('Edit preferences',form);
 }
+function syncHearts(){
+  for(const b of document.querySelectorAll('.favourite')){
+    const on=saved.favourites.some(r=>r.id===b.dataset.restaurant);
+    b.setAttribute('aria-pressed',String(on));
+    b.title=on?'Remove from favourites':'Save to favourites';
+  }
+}
+function heart(r){
+  const b=button('',async()=>{
+    saved=await api('saved',{action:'favourite',restaurant_id:r.id,enabled:b.getAttribute('aria-pressed')!=='true'});
+    syncHearts();
+    if($('dialogTitle').textContent==='Favourites'&&$('modal').open) await favourites();
+  },'favourite');
+  b.dataset.restaurant=r.id;
+  b.setAttribute('aria-label','Favourite '+displayName(r.name,r.id)+' · '+r.cuisine);
+  b.append(icon('heart'));
+  return b;
+}
+async function favourites(){
+  saved=await api('saved');
+  const entries=saved.favourites.map(f=>{
+    const match=restaurants.find(r=>r.id===f.id);
+    const title=el('div',displayName(f.name,f.id));
+    title.append(el('p',f.city+' · '+f.cuisine,'note'));
+    const block=el('section',undefined,'savedRow');
+    block.append(row(title,heart(f)));
+    if(match) block.append(button('View menu',async()=>{
+      $('modal').close();await openRestaurant(match);
+    },'textAction'));
+    else block.append(el('p','Unavailable for your current city or preferences.','note'));
+    return block;
+  });
+  modal('Favourites',...(entries.length?entries:[el('p','Tap the heart on a restaurant to save it here.','note')]));
+  syncHearts();
+}
+async function addressBook(){
+  saved=await api('saved');
+  const entries=saved.addresses.map(a=>{
+    const info=el('div');info.append(el('strong',a.label),el('p',a.address+' · '+a.city,'note'));
+    const remove=button('Remove',async()=>{
+      if(!confirm('Remove this saved address?')) return;
+      await api('saved',{action:'remove',id:a.id});await addressBook();
+    },'textAction');
+    const block=el('section',undefined,'savedRow');
+    block.append(info,row(button('Use address',()=>preferences(a)),remove));
+    return block;
+  });
+  const form=el('form');form.className='addressForm';
+  const title=el('label','Save as'),field=el('input');
+  field.name='label';field.required=true;field.maxLength=28;field.placeholder='Home or work';title.append(field);
+  const city=$('join').elements.city.closest('label').cloneNode(true);
+  const street=$('join').elements.address.closest('label').cloneNode(true);
+  const save=el('button','Save address','primary');save.type='submit';
+  form.append(el('h3','Save a place'),title,city,street,save);
+  form.elements.city.value=profile.city;form.elements.address.value=address||'';
+  form.onsubmit=e=>{
+    e.preventDefault();
+    run(save,async()=>{
+      await api('saved',{action:'save',...Object.fromEntries(new FormData(form))});
+      await addressBook();
+    });
+  };
+  modal('Saved addresses',...entries,form);
+}
+function repeatOrder(order){
+  if(!order) throw Error('NOT_FOUND');
+  const q=order.quote;
+  const add=button('Add to cart',async()=>{
+    await change({action:'repeat',order_id:order.order_id},'Added your previous order');
+    $('modal').close();
+    $('sidebar').scrollIntoView({block:'start'});
+  },'primary');
+  modal('Order again',el('h3',displayName(q.restaurant_name,q.restaurant_id)),
+    ...q.lines.map(l=>el('p',l.quantity+' × '+l.name)),
+    el('p','We’ll check today’s prices and your preferences. Review the new total in your cart before confirming.','note'),add);
+}
 async function orderHistory(cursor){
   const {orders,next}=await api('orders'+(cursor?'?cursor='+encodeURIComponent(cursor):''));
   const items=orders.map(o=>{
     const detail=el('div',displayName(o.quote.restaurant_name,o.quote.restaurant_id)+' · '+money(o.quote.total_paise));
     detail.append(el('p',o.quote.lines.map(l=>l.quantity+' × '+l.name).join(', '),'note'),
       el('small',new Date(o.created_at).toLocaleString('en-IN')+' · '+label(o.state.toLowerCase())));
-    return row(detail,button('View',()=>track(o.order_id)));
+    const choices=el('div',undefined,'historyButtons');
+    choices.append(button('View',()=>track(o.order_id)),button('Order again',()=>repeatOrder(o),'dark'));
+    const card=el('section',undefined,'savedRow');card.append(detail,choices);return card;
   });
   if(next) items.push(button('Older orders',()=>orderHistory(next)));
   modal('Order history',...(items.length?items:[el('p','Your orders will appear here.')]));
@@ -251,10 +396,10 @@ function row(left,right){
   r.append(typeof left==='string'?el('span',left):left,typeof right==='string'?el('span',right):right);return r;
 }
 const cuisineTiles=['Biryani','South Indian','Healthy','Seafood','Chinese','Street Food','North Indian','Desserts'];
-// Cycle the three illustrations per cuisine in the initial ETA order, even after filtering.
+// Cycle the five illustrations per cuisine in the initial ETA order, even after filtering.
 function photoClass(r){
   const index=restaurants.filter(other=>other.cuisine===r.cuisine).findIndex(other=>other.id===r.id);
-  const variant=['',' more',' more last'][Math.max(0,index)%3];
+  const variant=[' more fresh',' more',' more fresh last','',' more last'][Math.max(0,index)%5];
   return 'photo c'+Math.max(0,cuisineTiles.indexOf(r.cuisine))+variant;
 }
 const displayName=(name,id)=>id&&name?.endsWith(' '+Number(id.slice(1)))?name.replace(/ \d+$/,''):name;
@@ -279,70 +424,18 @@ function quantityFor(dish){
   box.refresh();
   return box;
 }
-function dishLine(d){
-  const info=el('div'),name=el('strong',d.name);
-  const kind=d.veg_type==='nonveg'?'Non-veg':label(d.veg_type);
-  const marker=el('span',undefined,'dietDot '+d.veg_type);
-  marker.title=kind;marker.setAttribute('aria-label',kind);
-  name.prepend(marker);if(d.rating!=null) name.append(rating(d.rating));
-  info.append(name,el('div',money(d.price_paise)+' · '+(d.eta_minutes?d.eta_minutes+' min ETA':d.prep_minutes+' min prep')+' · '+kind,'note'),
-    el('small','Listed allergens · '+(list(d.allergens)||'None')));
-  const line=row(info,quantityFor(d));
-  line.classList.add('dishLine');
-  return line;
-}
-function dishFamily(name){
-  return name.replace(/\s*\([^)]*\)$/,'').trim();
-}
-function menuList(r,count){
-  const find=el('input',undefined,'menuFind');
-  find.type='search';find.placeholder='Search this menu';find.setAttribute('aria-label',find.placeholder);
-  const lines=el('div',undefined,'menuLines');
-  const sections=new Map();
-  for(const dish of r.dishes){
-    const name=dishFamily(dish.name);
-    if(!sections.has(name)) sections.set(name,[]);
-    sections.get(name).push(dish);
-  }
-  const fill=()=>{
-    const term=find.value.trim().toLowerCase();
-    let shown=0;
-    lines.replaceChildren();
-    for(const [name,dishes] of sections){
-      const visible=dishes.filter(d=>d.name.toLowerCase().includes(term));
-      if(!visible.length) continue;
-      shown+=visible.length;
-      const group=el('section',undefined,'dishFamily');
-      group.tabIndex=-1;group.dataset.family=name;
-      const title=el('h4',name);
-      if(dishes.length>1){
-        title.append(el('span',String(visible.length)));
-        group.append(title);
-      }
-      group.append(...visible.map(dishLine));
-      lines.append(group);
-    }
-    count.textContent=shown+(shown===1?' dish':' dishes');
-    if(!shown) lines.append(el('p','No matches on this menu.','note'),button('Show all dishes',()=>{find.value='';fill();},'filter'));
-  };
-  find.oninput=fill;fill();
-  $('menuIndex').hidden=!sections.size;
-  $('menuIndex').onclick=()=>{
-    const choose=name=>{
-      $('modal').close();
-      find.value='';fill();
-      const section=Array.from(lines.children).find(n=>n.dataset.family===name);
-      const target=section??find;
-      target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
-    };
-    const index=el('div',undefined,'profileLinks');
-    for(const [name,dishes] of [['All dishes',r.dishes],...sections]){
-      const b=button(name,()=>choose(name),'actionLink');
-      b.append(el('span',dishes.length,'sectionCount'),icon('next'));index.append(b);
-    }
-    modal('Menu',el('p',displayName(r.name,r.id)+' · '+r.cuisine,'note'),index);
-  };
-  return [find,lines];
+const {familyCard,menuList}=menuControls({$,button,el,row,money,list,label,rating,quantityFor,modal,displayName,icon,
+  quantities:()=>quantities});
+async function openRestaurant(r){
+  const n=++searchNumber;
+  const data=ok(await tool('get_menu',{restaurant_id:r.id}));
+  if(n!==searchNumber) return;
+  const matches=new Set(r.dishes.map(d=>d.id));
+  data.dishes.sort((a,b)=>Number(matches.has(b.id))-Number(matches.has(a.id))||
+    a.prep_minutes-b.prep_minutes||a.price_paise-b.price_paise||a.id.localeCompare(b.id));
+  if(r.travel_minutes) for(const d of data.dishes) d.eta_minutes=d.prep_minutes+r.travel_minutes;
+  if(!currentMenu) history.pushState({menu:true,scroll:window.scrollY},'',location.pathname+location.search);
+  showMenu(data);
 }
 function restaurant(r,full=false){
   const box=el('article',undefined,'card'+(full?' full':''));
@@ -350,7 +443,7 @@ function restaurant(r,full=false){
   photo.setAttribute('aria-hidden','true');
   const cover=el('div',undefined,'cover');
   cover.title=r.cuisine+' · Illustrative photo';
-  cover.append(photo);
+  cover.append(photo,heart(r));
   const details=el('div',undefined,'details');
   const title=el('div',undefined,'restaurantTitle');
   title.append(el('h3',displayName(r.name,r.id)),rating(r.rating));
@@ -358,6 +451,7 @@ function restaurant(r,full=false){
   const eta=r.dishes[0]?.eta_minutes;
   if(!full && eta) cover.append(el('span',eta+' min','eta'));
   meta.append(el('span',r.cuisine));
+  if(!full&&r.starting_price_paise) meta.append(el('span','From '+money(r.starting_price_paise),'starting'));
   details.append(title,meta);
   if(full){
     const count=el('span');
@@ -372,21 +466,15 @@ function restaurant(r,full=false){
     const mains=[...new Set(r.dishes.map(d=>dishFamily(d.name)))].slice(0,2);
     details.append(el('div',mains.join(' · '),'specialties'));
     const open=button('',async()=>{
-      const n=++searchNumber;
-      const data=ok(await tool('get_menu',{restaurant_id:r.id}));
-      if(n!==searchNumber) return;
-      const matches=new Set(r.dishes.map(d=>d.id));
-      data.dishes.sort((a,b)=>Number(matches.has(b.id))-Number(matches.has(a.id))||
-        a.prep_minutes-b.prep_minutes||a.price_paise-b.price_paise||a.id.localeCompare(b.id));
-      if(r.travel_minutes) for(const d of data.dishes) d.eta_minutes=d.prep_minutes+r.travel_minutes;
-      history.pushState({menu:true,scroll:window.scrollY},'',location.pathname+location.search);
-      showMenu(data);
+      box.setAttribute('aria-busy','true');
+      try{await openRestaurant(r);}finally{box.removeAttribute('aria-busy');}
     },'openMenu');
     open.setAttribute('aria-label','Open '+displayName(r.name,r.id)+' · '+r.cuisine+' menu');
     if(dishView){
       const link=button(displayName(r.name,r.id)+' →',()=>open.click());
       title.replaceChildren(link,rating(r.rating));
-      details.replaceChildren(title,meta,...r.dishes.map(dishLine));
+      const selections=new Map();
+      details.replaceChildren(title,meta,...Array.from(families(r.dishes),([name,dishes])=>familyCard(name,dishes,selections)));
       box.replaceChildren(details);
       return box;
     }
@@ -407,7 +495,8 @@ let currentResults=[],fromChat=false,restaurants=[],chosen='',debounce,returnScr
 function switchMode(chat){
   $('askTab').setAttribute('aria-pressed',String(chat));$('findTab').setAttribute('aria-pressed',String(!chat));
   $('chat').hidden=$('mode').hidden=!chat;$('search').hidden=chat;
-  $('chatOptions').hidden=!chat;
+  $('chatOptions').hidden=!chat;$('prompts').hidden=!chat;
+  if(!chat) $('voicePanel').open=false;
   if(!chat){$('trace').textContent='';speech.stop();clearChoices();}
 }
 $('findTab').onclick=()=>run($('findTab'),async()=>{
@@ -418,6 +507,7 @@ $('findTab').onclick=()=>run($('findTab'),async()=>{
 $('askTab').onclick=()=>{switchMode(true);$('chat').elements.message.focus();};
 function browseMode(full){
   $('shop').classList.toggle('menuOpen',full);
+  $('shop').classList.toggle('chatMenu',full&&!$('chat').hidden&&fromChat);
   $('browseTitle').parentElement.hidden=full;
   if(!full){
     currentMenu=undefined;
@@ -458,18 +548,20 @@ function showMenu(data){
     start.prepend(icon('group'));nav.append(start);
   }
   $('results').replaceChildren(nav,restaurant({...data.restaurant,dishes:data.dishes},true));
+  syncHearts();
   nav.querySelector('.back').focus({preventScroll:true});
   if(!$('search').hidden){document.querySelector('main').scrollTop=0;window.scrollTo(0,0);}
   else nav.scrollIntoView({block:'start'});
 }
 function renderResults(){
-  browseMode(false);
+  browseMode(false);$('results').removeAttribute('aria-busy');
   const results=(dishView?dishMatches:currentResults).filter(r=>fromChat||((!chosen||r.cuisine===chosen)&&(!rated||r.rating>=4)));
-  const cheapest=r=>Math.min(...r.dishes.map(d=>d.price_paise));
+  const cheapest=r=>r.starting_price_paise??Math.min(...r.dishes.map(d=>d.price_paise));
   if($('sort').value==='rated') results.sort((a,b)=>b.rating-a.rating);
   if($('sort').value==='low') results.sort((a,b)=>cheapest(a)-cheapest(b));
   $('matches').textContent=String(dishView?results.reduce((sum,r)=>sum+r.dishes.length,0):results.length);
   $('results').replaceChildren(...(fromChat?[back()]:[]),...results.map(r=>restaurant(r)));
+  syncHearts();
   if(!results.length) $('results').append(el('p','No matches. Try another dish or cuisine.','emptyResults'));
 }
 function filters(){
@@ -533,7 +625,6 @@ const progressText={
 };
 submit('chat',async f=>{
   clearTimeout(debounce);searchNumber++;
-
   speech.stop();
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(f)});
   if(res.status===429) throw Error('CHAT_RATE_LIMIT');
@@ -583,23 +674,36 @@ function adjust(id,delta){
     if(profile!==owner) return;
     const count=quantities[id]??0;
     if(delta<0&&count===0) return;
-    const method=delta>0?'add_to_cart':'set_cart_item';
-    return edit(method,{dish_id:id,quantity:delta>0?1:count-1});
+    return change({action:'set',dish_id:id,quantity:count+delta},delta>0?'Added to cart':count===1?'Removed from cart':'Quantity updated');
   };
   cartEdits=cartEdits.then(apply,apply);
   return cartEdits;
 }
-async function edit(name,args){
-  clearChoices();
-  const result=await tool(name,args);
+function hideUndo(){
+  clearTimeout(undoTimer);$('undo').hidden=true;$('undo').replaceChildren();
+}
+async function change(request,message){
+  clearChoices();hideUndo();
+  const result=await api('cart/change',{...request,version:cartVersion});
   await cart();ok(result);sync?.postMessage('changed');
+  if(message&&cartVersion===result.cart_version){
+    const undo=button('Undo',async()=>{
+      if(cartVersion!==result.cart_version) throw Error('CART_CONFLICT');
+      await change({action:'undo'});
+    });
+    const toast=$('undo');
+    const status=el('span',message);status.setAttribute('role','status');
+    toast.replaceChildren(status,undo);toast.hidden=false;
+    undoTimer=setTimeout(hideUndo,6500);
+  }
 }
 async function cart(){
   const read=++cartRead;
   const data=await tool('view_cart'),box=$('cart');
   if(read!==cartRead||!profile) return;
-  quantities=data.items??{};
-  document.querySelectorAll('.qtySlot').forEach(n=>n.refresh());
+  if(cartVersion!==data.cart_version) hideUndo();
+  cartVersion=data.cart_version;quantities=data.items??{};
+  document.querySelectorAll('.qtySlot,.variantCount').forEach(n=>n.refresh());
   box.replaceChildren();
   const count=Object.values(data.items??{}).reduce((n,k)=>n+k,0);
   $('count').textContent=count+(count===1?' item':' items');
@@ -616,7 +720,7 @@ async function cart(){
     box.append(el('p','Cart needs review. Remove items to meet your latest constraints.'));
     for(const [i,id] of Object.keys(data.items).entries()){
       const name=data.item_names?.[id]||'item '+(i+1);
-      box.append(button('Remove '+name,()=>edit('set_cart_item',{dish_id:id,quantity:0})));
+      box.append(button('Remove '+name,()=>change({action:'set',dish_id:id,quantity:0},'Removed from cart')));
     }
     return;
   }
@@ -663,7 +767,7 @@ function renderReceipt(id,q,second=false,groupId){
       }
       modal('Review needed',el('p',errors.STALE_PREVIEW),button('Return to cart',()=>{$('modal').close();return cart();},'primary'));return;
     }
-    latest=ok(result).order_id;sync?.postMessage('changed');clearReview();$('track').hidden=false;await Promise.all([cart(),track()]);
+    latest=ok(result).order_id;personalise();hideUndo();sync?.postMessage('changed');clearReview();$('track').hidden=false;await Promise.all([cart(),track()]);
   },'primary');
   const acknowledgement=el('label',undefined,'ack');
   if(second){
@@ -671,7 +775,7 @@ function renderReceipt(id,q,second=false,groupId){
     check.onchange=()=>{confirm.disabled=!check.checked;};
     acknowledgement.append(check,'I confirm the '+money(q.total_paise)+' total above ₹2,000.');
   }
-  modal(second?'Confirm high-value order':groupId?'Group receipt':'Constraint Receipt',el('h3',displayName(q.restaurant_name,q.restaurant_id)),items,checks,
+  modal(second?'Confirm high-value order':groupId?'Group receipt':'Review your order',el('h3',displayName(q.restaurant_name,q.restaurant_id)),items,checks,
     el('p','Based on menu listings. Cross-contact is unknown. Travel uses the city centre.','note'),
     second?acknowledgement:el('p','Demo checkout · No payment will be taken.','note'),confirm);
 }
@@ -712,11 +816,24 @@ async function track(id=latest){
   items.append(el('h3',displayName(order.quote.restaurant_name,order.quote.restaurant_id)));
   for(const l of order.quote.lines) items.append(row(l.quantity+' × '+l.name,money(l.quantity*l.unit_price_paise)));
   items.append(row(el('strong','Total'),el('strong',money(order.quote.total_paise))));
-  const nodes=[status,items];
+  const nodes=[status];
+  if(order.state!=='CANCELLED'){
+    const stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];
+    const steps=el('ol',undefined,'timeline');
+    steps.setAttribute('aria-label','Order progress');
+    for(const [i,state] of stages.entries()){
+      const step=el('li',label(state.toLowerCase()),i<=stages.indexOf(order.state)?'done':'');
+      if(state===order.state) step.setAttribute('aria-current','step');
+      steps.append(step);
+    }
+    nodes.push(steps);
+  }
+  nodes.push(items);
   if(order.can_cancel) nodes.push(button('Cancel order',async()=>{
     if(!window.confirm('Cancel this order?')) return;
     const result=await tool('cancel_order',{order_id:orderId});await track(id);ok(result);
   }));
+  if(['CANCELLED','DELIVERED'].includes(order.state)) nodes.push(button('Order again',()=>repeatOrder(order),'primary'));
   modal('Your order',...nodes);
   if(!['DELIVERED','CANCELLED'].includes(order.state)) timer=setTimeout(()=>{if($('modal').open) run(null,()=>track(id));},4000);
 }

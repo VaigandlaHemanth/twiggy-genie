@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Twiggy Genie · Food ordering demo</title>
-<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/design.css"><script type="module" src="/app.js"></script>
 </head>
 <body>
 <header><div class="bar"><a class="logo" href="/"><span class="mark" aria-hidden="true">✦</span>Twiggy <em>Genie</em></a>
@@ -18,13 +18,23 @@
 </div>
 <div class="forms">
 <div class="tabs"><button id="joinTab" aria-pressed="true">Create account</button><button id="loginTab" aria-pressed="false">Sign in</button></div>
-<form id="join">
-<h2>Set your preferences</h2>
-<p class="note">Use a demo email, a unique password and a fictional address. No emails or deliveries are sent.</p>
-<div class="split credentials">
+<form id="join" novalidate>
+<div class="steps" aria-hidden="true"><i></i><i></i></div>
+<section id="credentialsStep">
+<small class="eyebrow">Step 1 of 2</small>
+<h2>Meet your Genie</h2>
+<p class="note">Use a demo email and a unique password. No emails or deliveries are sent.</p>
+<label>First name or nickname <input name="display_name" maxlength="40" placeholder="Optional" autocomplete="nickname"></label>
+<div class="credentials">
 <label>Email<input type="email" name="email" required autocomplete="username" maxlength="254" placeholder="you@example.com"></label>
 <label>Password<input type="password" name="password" required autocomplete="new-password" minlength="12" maxlength="128" placeholder="12+ characters"></label>
 </div>
+<button type="submit" class="primary">Continue</button>
+</section>
+<section id="preferencesStep" hidden>
+<button class="stepBack" type="button" id="stepBack">← Back</button>
+<small class="eyebrow">Step 2 of 2</small>
+<h2>Set your preferences</h2>
 <label>Delivery address<input name="address" minlength="3" maxlength="120" autocomplete="off" required value="12 Garden Road" placeholder="Street and locality"></label>
 <div class="split">
 <label>City<select name="city"><option>Hyderabad</option><option>Bengaluru</option><option>Chennai</option><option>Delhi</option><option>Mumbai</option><option>Pune</option></select></label>
@@ -35,6 +45,7 @@
 <fieldset><legend>Allergens to avoid</legend><div class="chips" id="allergens"></div></fieldset>
 <p class="note">Based on menu listings. Cross-contact is unknown.</p>
 <button class="primary">Create account &amp; browse</button>
+</section>
 </form>
 <div id="loginPanel" hidden>
 <form id="login">
@@ -52,22 +63,26 @@
 <section id="shop" hidden>
 <section id="genie" class="hero">
 <div class="heroCopy">
-<div class="modes"><button id="findTab" aria-pressed="true">Search</button><button id="askTab" aria-pressed="false"><span aria-hidden="true">✦</span> Ask Genie</button><small id="mode" hidden></small></div>
-<h1>What are you <em>craving?</em></h1>
-<form id="search"><input type="search" aria-label="Search restaurants, dishes or cuisines" name="cuisine" placeholder="Search restaurants, dishes or cuisines" maxlength="80" autocomplete="off"><button aria-label="Search food" title="Search"></button></form>
-<form id="chat" hidden><input name="message" aria-label="Ask Genie" placeholder="Try “Find spicy food under ₹300”" required maxlength="500"><button aria-label="Send" title="Send">↑</button></form>
-<div id="chatOptions" hidden>
+<div class="modes"><button id="askTab" aria-pressed="true"><span aria-hidden="true">✦</span> Ask Genie</button><button id="findTab" aria-pressed="false">Search</button></div>
+<p id="greeting"></p>
+<h1 id="mealHeading">What are you <em>craving?</em></h1>
+<p id="dietSummary"></p>
+<form id="search" hidden><input type="search" aria-label="Search restaurants, dishes or cuisines" name="cuisine" placeholder="Search restaurants, dishes or cuisines" maxlength="80" autocomplete="off"><button aria-label="Search food" title="Search"></button></form>
+<form id="chat"><input name="message" aria-label="Ask Genie" placeholder="Try “Find spicy food under ₹300”" required maxlength="500"><button aria-label="Send" title="Send">↑</button></form>
+<div id="chatOptions">
+<details id="voicePanel"><summary>Voice controls</summary>
   <div id="voice" hidden>
     <select id="lang" aria-label="Speech language"><option value="en-IN">English (IN)</option><option value="hi-IN">हिन्दी</option></select>
     <button id="mic">Speak</button><button id="audio" aria-pressed="false">Read replies</button><button id="replay" disabled>Replay</button>
   </div>
-  <button id="forget">Clear chat</button>
   <small id="voiceStatus" role="status"></small>
+</details>
+<button id="forget">Clear chat</button><small id="mode"></small>
 </div>
 </div><div class="heroArt" aria-hidden="true"><div class="photo c8"></div></div>
 </section>
 <div id="trace" role="status"></div><div id="choices" hidden></div>
-<div class="extras"><button id="picks">✦ Picks for you</button><button id="groups" hidden>Group orders</button></div>
+<div class="extras"><div id="prompts"></div><button id="picks">✦ Picks for you</button><button id="groups" hidden>Group orders</button></div>
 <div class="layout">
 <section class="browse">
 <div class="tools"><h2 id="browseTitle">Restaurants</h2>
@@ -82,5 +97,6 @@
 </section>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"><div class="top"><h2 id="dialogTitle"></h2><button aria-label="Close" id="close">×</button></div><div id="body"></div><p id="dialogError" role="alert" hidden></p></dialog>
+<div id="undo" hidden></div>
 <div id="notice" role="alert" hidden></div>
 </body></html>
