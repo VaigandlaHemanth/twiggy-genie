@@ -2,7 +2,50 @@
 
 Express serves a small static browser client, server-sent chat events and a stateless Streamable HTTP MCP endpoint. The TypeScript app uses Zod and a shared tool registry. Both chat and MCP invoke the same services in process. The browser is plain JavaScript and CSS. This checkpoint keeps the starter SQL migrations and Node test runner.
 
+## Request paths
+
+```mermaid
+flowchart TD
+    B["Browser session"] --> C["POST /api/chat"]
+    C --> R{"Local rule or follow-up?"}
+    R -->|Yes| P["Typed plan"]
+    R -->|No, live mode| G["Gemini planner"]
+    R -->|No, offline| F["Fixture parser"]
+    G --> P
+    F --> P
+    P --> A["Validate plan and allowed chat actions"]
+    A --> T["Shared tool registry"]
+    A -->|Server-sent events| B
+    B --> H["Browser cart and human approval"]
+    H --> S["Commerce checks and writes"]
+    T --> S
+    U["Grader"] --> E["POST /api/eval/token"]
+    E -->|Isolated bearer| M["Streamable HTTP /mcp"]
+    K["Linked MCP client"] -->|Account bearer| M
+    M --> T
+    S --> D[("PostgreSQL or local PGlite")]
+```
+
+Chat can prepare a receipt. Only a signed-in browser can approve it for an interactive account. Graders use a separate confirmation protocol on their own simulated orders. The server validates the caller and current cart on both paths.
+
+## Data model
+
+The idempotent schema is in [src/db.ts](src/db.ts). PK denotes a primary key and FK a foreign key.
+
+| Tables | Keys and ownership | State and invariants |
+| --- | --- | --- |
+| `restaurants`, `dishes` | Each has PK `id`. Dish `restaurant_id` is an FK to restaurants. | Typed catalogue records are stored as JSONB. |
+| `eval_users`, `accounts` | User PK `id`. Account PK `user_id` is also an FK to that user. | Unique token digest, scope, expiry and `profile_version`. Email and legacy key digests are independently unique when present. |
+| `browser_sessions`, `chat_memory` | Session PK `digest` links to an account via `user_id`. Memory PK `session_key` belongs to a user via `user_id`. | Separate expiry for access and conversation context. |
+| `eval_token_windows` | Composite PK `(bucket, start_s)` | Counts requests in a fixed window. |
+| `carts`, `last_cart_edit` | Both use PK `user_id`, an FK to users and accounts respectively. | Cart version, item quantities and restrictions. Undo checks its version and expiry. |
+| `previews`, `orders` | Each has PK `id` and FK `user_id`. Order `preview_id` is a unique FK. | Preview binds a quote to a cart version and fingerprint. A partial unique index allows one order per non-null `group_id`. |
+| `group_drafts`, `group_members`, `group_receipts` | Draft and receipt PK `id`. Draft points to host account and restaurant. Membership PK `(group_id, user_id)` references draft and account. Receipt points to the draft. | Unique invite hash, draft version, per-member items and an expiring quote with participant versions. |
+| `saved_places`, `favourite_restaurants` | Place PK `id` with account FK. Favourite PK `(user_id, restaurant_id)` references account and restaurant. | A place is unique by account, city and address. |
+
 ## Accounts
+
+The one-click guest path creates a new interactive account and session together with no email, password or legacy key. The profile is prefilled with fictional details. Sign-out expires this guest identity and its linked agent access. Eight hours is the maximum lifetime. Expiry denies access and does not erase stored orders.
 
 New accounts use email and password. The server uses a unique SHA-256 digest of the trimmed, lowercase email for lookup. This does not anonymize guessable addresses. It hashes each password with Node's async scrypt and a random 16-byte salt (N = 32768, r = 8, p = 3). Legacy accounts retain their original sign-in key digest. There is no verification or password recovery. Use fictional addresses. The account stores a simulated street address separately from the ordering profile and excludes it from model prompts and MCP results.
 
@@ -11,6 +54,8 @@ A separate random session cookie is HttpOnly, SameSite Strict and expires after 
 ## Conversation
 
 The local parser and Gemini both emit one typed plan per turn. Gemini receives the submitted message and planning instructions. The app streams start, tool calls, validated results, a server-written summary and completion. It does not expose hidden model reasoning or stream model tokens. Simple follow-ups resolve against a session-specific shortlist before Gemini. The database keeps five structured turn snapshots with a 30-minute idle expiry, including filters, menu choices and version numbers. No full transcript or speech recording is stored. Clear, logout, profile changes and successful checkout invalidate context. A stale cart revision cannot write a fresh selection. Unknown choices trigger a question.
+
+The page keeps the latest reply and four earlier summaries in memory. **Steps used** pairs each streamed tool start with its result, displaying an allowlisted name and a count or outcome. The UI omits raw arguments, result objects and credentials. Reloading the page, changing the profile, signing out or selecting **Clear chat** removes this view. The server's short-lived structured context is separate.
 
 Live planning may retry a transient connection failure, timeout or upstream 5xx once within 25 seconds, before any tool mutation. Each attempted provider call consumes a reservation. Invalid plans, aborted turns, authentication errors and quota errors stop without replay. A provider 429 starts a process-local cooldown. The evaluation runner disables automatic retries to respect its approved request budget. Public grader bearer chat stays on the fixture to protect provider quota. Model requests require a browser-linked actor. Production chat uses database-backed request caps per account and across the deployment. See DEPLOYMENT.md for window sizes, limitations and outstanding hosted checks.
 
@@ -30,7 +75,7 @@ Personal cart edits and compound requests use the same conditional SQL write aft
 
 The host chooses one restaurant. A random link fragment is exchanged for authenticated membership. Only a digest is saved. The draft expires after two hours and supports up to ten participants. Edits require the current version and affect only the caller's quantities. The server checks the union of exclusions, strictest diet and time limit, each member's subtotal and the host's total budget. Each checkout checks all profile versions, the quote, owner, expiry and draft revision. A transaction locks the draft, and a unique order constraint prevents double consumption. The approved group quote is archived as an expired preview for the shared order ledger. Personal and MCP checkout cannot consume it.
 
-The client refreshes the shared view every five seconds while open. Browser speech recognition fills an editable draft and browser text-to-speech can read the actual reply. Neither grants approval. Weather queries use only city-centre coordinates, a 1.5 second timeout and a 20-minute cache.
+The client refreshes the shared view every four seconds while open. Browser speech recognition fills an editable draft and browser text-to-speech can read the actual reply in the selected voice language. Neither grants approval. Weather queries use only city-centre coordinates and a 1.5 second timeout. Successful responses stay cached for 20 minutes and failed lookups expire after 30 seconds.
 
 ## Verification limits
 

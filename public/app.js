@@ -2,12 +2,14 @@ import {families,dishFamily,menuControls} from './menu.js';
 import {icon,counter} from './controls.js';
 import {voiceControls} from './voice.js';
 import {groupControls} from './group.js';
+import {turnHistory} from './turn-history.js';
 const $=id=>document.getElementById(id);
 const money=paise=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:0}).format(paise/100);
 const labels={veg:'Vegetarian',nonveg:'No diet restriction',jain:'Jain',eggetarian:'Eggetarian',tree_nut:'Tree nuts'};
 const label=x=>labels[x]??x[0].toUpperCase()+x.slice(1).replaceAll('_',' ');
 const list=a=>a.map(label).join(', ');
 const errors={
+  ALREADY_SIGNED_IN:'An account is already open in this browser. Refresh to continue.',
   GROUP_UNAVAILABLE:'This group has expired, ended or is unavailable to this account.',
   CART_NOT_EMPTY:'Review or empty your cart before ordering again.',
   RESTAURANT_UNAVAILABLE:'This restaurant is unavailable for your current location.',
@@ -33,7 +35,11 @@ let features={},incoming,nickname='',saved={addresses:[],favourites:[]};
 let cartVersion=0,undoTimer,shoppingProfile;
 let quantities={},cartRead=0,cartEdits=Promise.resolve(),currentMenu;
 const sync='BroadcastChannel' in window?new BroadcastChannel('twiggy-cart'):null;
-sync?.addEventListener('message',()=>{if(profile) run(null,cart);});
+sync?.addEventListener('message',({data})=>{
+  if(!profile) return;
+  if(data==='signed-out'){reset();tab(true);return;}
+  if(data==='changed') run(null,cart);
+});
 for(const [id,glyph] of Object.entries({location:'pin',account:'user',track:'receipt',groups:'group',menuIndex:'menu',editProfile:'edit'})){
   $(id).prepend(icon(glyph));
 }
@@ -103,12 +109,14 @@ function clearReview(){
 $('close').onclick=()=>$('modal').close();
 $('modal').onclose=()=>{if($('modal').open) return;clearTimeout(timer);clearReview();$('body').replaceChildren();};
 const speech=voiceControls({$});
+const turns=turnHistory({$,el});
 const groups=groupControls({$,api,el,row,modal,button,run,money,restaurants:()=>restaurants,currentMenu:()=>currentMenu,
   preferences,displayName:(name,id)=>displayName(name,id),renderReceipt});
 function clearChoices(){
   $('choices').replaceChildren();$('choices').hidden=true;
 }
 function reset(){
+  turns.clear();
   hideUndo();shoppingProfile=undefined;$('limits').hidden=true;nickname='';saved={addresses:[],favourites:[]};cartVersion=0;signupStep(false);
   speech.reset();groups.stop();clearChoices();features={};
   clearTimeout(timer);profile=address=latest=undefined;
@@ -164,7 +172,9 @@ async function login(credentials){
 }
 submit('login',login);
 submit('oldLogin',f=>login({key:f.key.trim()}));
+$('demoLogin').onclick=()=>run($('demoLogin'),async()=>enter(await api('demo',{})));
 async function enter(me){
+  turns.clear();
   for(const id of ['join','login','oldLogin']) $(id).reset();
   [features,saved]=await Promise.all([api('features'),api('saved')]);
   nickname=me.display_name||'';
@@ -251,7 +261,9 @@ $('account').onclick=()=>{
   if(features.groups) actions.append(entry('group','Group orders',groups.hub));
   advanced.className='advanced';
   modal('Account',overview,actions,advanced,
-    button('Sign out',async()=>{await api('logout',{});reset();tab(true);},'signOut'));
+    button('Sign out',async()=>{
+      await api('logout',{});sync?.postMessage('signed-out');reset();tab(true);
+    },'signOut'));
 };
 $('editProfile').onclick=()=>preferences();
 function preferences(placeToUse){
@@ -498,7 +510,8 @@ function switchMode(chat){
   $('chat').hidden=$('mode').hidden=!chat;$('search').hidden=chat;
   $('chatOptions').hidden=!chat;$('prompts').hidden=!chat;
   if(!chat) $('voicePanel').open=false;
-  if(!chat){$('trace').textContent='';speech.stop();clearChoices();}
+  $('conversation').hidden=!chat;
+  if(!chat){speech.stop();clearChoices();}
 }
 $('findTab').onclick=()=>run($('findTab'),async()=>{
   const field=$('search').elements.cuisine;
@@ -601,6 +614,7 @@ $('search').elements.cuisine.oninput=e=>{
 submit('search',f=>search(f.cuisine));
 $('forget').onclick=()=>run($('forget'),async()=>{
   await api('forget',{});speech.reset();clearChoices();$('chat').reset();$('search').reset();restaurants=[];
+  turns.clear();
   $('trace').textContent='Chat cleared. Your cart is unchanged.';
   await Promise.all([search(),cart()]);
 });
@@ -622,21 +636,28 @@ function displayChoices(items,action){
 }
 const progressText={
   search_restaurants:'Finding matching dishes',get_menu:'Opening the menu',
+  add_items:'Adding dishes together',
   add_to_cart:'Adding to your cart',set_cart_item:'Updating your cart',
   view_cart:'Checking your cart',preview_order:'Checking your total',track_order:'Checking your order'
 };
 submit('chat',async f=>{
   clearTimeout(debounce);searchNumber++;
   speech.stop();
+  const revision=turns.revision();
   const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(f)});
+  if(revision!==turns.revision()){await res.body?.cancel();return;}
+  if(res.status===401){reset();throw Error('SIGN_IN_REQUIRED');}
   if(res.status===429) throw Error('CHAT_RATE_LIMIT');
   if(!res.ok) throw Error('CHAT_FAILED');
+  turns.begin();
   let buffer='',preview,quote,options,menus,reply,alternatives;$('trace').textContent='Checking your request…';
   try{
   for await(const chunk of res.body.pipeThrough(new TextDecoderStream())){
+    if(revision!==turns.revision()) return;
     const events=(buffer+chunk).split('\n\n');buffer=events.pop();
     for(const event of events){
       const data=JSON.parse(event.split('\n').find(x=>x.startsWith('data: ')).slice(6));
+      turns.observe(data);
       if(data.type==='tool_start'){
         $('trace').textContent=(progressText[data.tool]||'Checking your request')+'…';
       }
@@ -678,7 +699,13 @@ submit('chat',async f=>{
       }
     }
   }
-  }finally{await cart();sync?.postMessage('changed');}
+  }finally{
+    if(revision===turns.revision()){
+      turns.finish();
+      if(profile) await cart();
+      sync?.postMessage('changed');
+    }
+  }
 });
 function adjust(id,delta){
   // Queue rapid taps. Always read the count from the latest successful server response.

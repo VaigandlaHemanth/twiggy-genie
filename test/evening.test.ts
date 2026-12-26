@@ -4,7 +4,7 @@ import {after,before,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {makeApp} from '../src/app.js';
 import {openDb,migrate,type Db} from '../src/db.js';
-import {digest,type Actor} from '../src/auth.js';
+import {digest,identify,type Actor} from '../src/auth.js';
 import {fixture,gemini,type Planner} from '../src/planner.js';
 import {readUsage,usageTotals} from '../src/usage.js';
 import {recover} from '../src/recovery.js';
@@ -85,6 +85,40 @@ async function client(profile:Partial<Profile>={},endpoint?:string){
 const example={action:'cart'} as const;
 function mock(plan:Planner['plan']):Planner{return {mode:'gemini',model:'gemini-test',plan};}
 const signal=new AbortController().signal;
+
+test('Demo session · origin, expiry and account isolation',async()=>{
+  const root=await serve();
+  const create=(body={},origin=root,cookie='')=>fetch(root+'/api/browser/demo',{
+    method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify(body)
+  });
+  assert.equal((await create({},'https://example.invalid')).status,403);
+  assert.equal((await create({scope:'grader'})).status,400);
+  const a=await create(),b=await create();
+  assert.equal(a.status,201);assert.equal(b.status,201);
+  const first=a.headers.get('set-cookie')!.split(';')[0],second=b.headers.get('set-cookie')!.split(';')[0];
+  assert.notEqual(first,second);
+  assert.deepEqual(Object.keys(await a.json()).sort(),['address','display_name','profile']);
+  assert.equal((await create({},root,first)).status,409);
+  const account=await db.query<{id:string;scope:string;limited:boolean;anonymous:boolean}>(`
+    SELECT u.id,u.scope,u.expires_at<=now()+interval '8 hours' AS limited,
+      a.email_digest IS NULL AND a.password_hash IS NULL AND a.key_digest IS NULL AS anonymous
+    FROM eval_users u JOIN accounts a ON a.user_id=u.id
+    JOIN browser_sessions s ON s.user_id=u.id WHERE s.digest=$1`,[digest(first.split('=')[1])]);
+  assert.equal(account[0].scope,'interactive');assert(account[0].limited&&account[0].anonymous);
+  const send=async(cookie:string,path:string,body={})=>(await fetch(root+'/api/browser/'+path,{
+    method:'POST',headers:{cookie,origin:root,'content-type':'application/json'},body:JSON.stringify(body)
+  })).json();
+  assert.equal((await send(first,'tools/add_to_cart',{dish_id:'D9102',quantity:1})).status,'ok');
+  assert.deepEqual((await send(second,'tools/view_cart')).items,{});
+  await db.query("UPDATE eval_users SET expires_at=now()-interval '1 minute' WHERE id=$1",[account[0].id]);
+  assert.equal((await send(first,'tools/view_cart')).error,'SIGN_IN_REQUIRED');
+  assert.equal((await send(second,'tools/view_cart')).status,'EMPTY_CART');
+  const bearer='Bearer '+(await send(second,'agent',{action:'issue'})).token;
+  assert(await identify(db,bearer));
+  assert.equal((await send(second,'logout')).status,'ok');
+  assert.equal(await identify(db,bearer),null);
+  assert.equal((await send(second,'tools/view_cart')).error,'SIGN_IN_REQUIRED');
+});
 
 
 // Synthetic regression cases from an independent review. Reuse only the isolated fixtures above.

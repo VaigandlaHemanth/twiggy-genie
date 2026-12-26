@@ -6,6 +6,26 @@ Twiggy Genie is a simulated food-ordering assistant. Search by city and preferen
 
 See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](DEPLOYMENT.md) for Render and Neon. The repository excludes the organizer archive, extracted catalogue, test inputs, raw evaluation reports, local databases and credentials.
 
+## Test logins
+
+- **One click** — On **Create account**, select **Try a demo account**. Each reviewer gets a separate Hyderabad cart, a vegetarian profile, a peanut exclusion and a ₹3,000 budget. No password is needed. Signing out or reaching eight hours ends access. Open a second browser profile for an independent guest.
+- **Returning user** — Create an account with a fresh email such as `judge-<unique-suffix>@example.test` (replace the placeholder), a new password of 12–128 characters and a fictional address. Sign out and use **Sign in** with the same pair. There is no verification email or password reset. Use this path on older deployments without the demo button.
+
+For a quick test, send **Order a veg dum biryani**, close the receipt and expand **Steps used**. Check the search, cart update and preview. Send **Show my cart** and open **Earlier replies**. The order still needs a separate confirmation. You can cancel before simulated dispatch.
+
+## Feature status
+
+This table covers the source in this checkout. The last reported hosted checks covered the earlier build's Gemini health response and eight MCP tools. The new UI and flags still need verification on Render after a manual deployment. Allow up to a minute for the first visit after idle time. One reported wake-up took about 14 seconds.
+
+| Feature | Local behavior | Hosted dependency |
+| --- | --- | --- |
+| Accounts, menu, cart, approvals and tracking | Working with test data. Orders, payment and delivery are simulated. | Render and Neon |
+| Ask Genie | Streams progress, tool steps and the final reply. The default local parser works offline. | Gemini handles requests outside the local rules when both model variables are set. |
+| MCP and grading | Eight required tools, one quantity helper and isolated grader identities | Keep `TWIGGY_ENABLE_EVAL_TOKEN=1` during assessment. |
+| Group orders | Two or more accounts can share a versioned cart. Enabled in the local demo. | `TWIGGY_GROUPS=1` |
+| Voice | English and Hindi controls in the demo. Browser tests use simulated speech. | `TWIGGY_VOICE=1`, compatible browser and microphone permission |
+| Picks for you | Local meal-time ranking works without weather. Weather is off in the local example. | `TWIGGY_WEATHER=1` adds city forecasts when available. |
+
 ## Run the interview demo
 
 To start both the app and dashboard in a single terminal, run `npm.cmd run showcase` after installing the catalogue. The launcher chooses two free local ports and prints both URLs after verifying the app, database health and benchmark results. Use the printed URLs for this session. Press Ctrl+C when finished.
@@ -16,7 +36,7 @@ After installing the catalogue, run `npm.cmd run interview` and open [the local 
 
 After the Windows setup below, run `npm.cmd run demo` and open [the local preview](http://127.0.0.1:3100). It uses the local parser and an empty in-memory database. On exit the preview discards accounts and orders. It enables group ordering and speech controls. Set `TWIGGY_WEATHER=1` to also request city-level weather. The hosted release may have different feature flags.
 
-1. Enter a demo email, password and optional nickname. Choose **Continue**, then select Hyderabad and Vegetarian, exclude Peanut and set a ₹3,000 cap. Choose the city in the header to change the delivery address or select **Edit preferences**. **Account → Order history** shows saved receipts.
+1. Select **Try a demo account** or create a returning account with the same profile. Choose the city in the header to change the delivery address or select **Edit preferences**. **Account → Order history** shows saved receipts.
 2. In **Ask Genie**, try “Show veg biryani under ₹300”, “No peanuts”, “Add the second one”, “Make it two”, “Show my cart”. Choose from the numbered dish list. If two portions exceed the cap, the cart stays at one. The active chat budget and exclusions follow you into restaurant menus. **Clear filters** resets the search while the cart is empty. **Clear chat** resets choices. Empty the cart to remove cart-specific limits.
 3. In an empty cart with a fresh chat, try “Order veg dum biryani (combo) and paneer biryani (large) from Masala Point”. Check that both appear on one receipt for ₹514. The simulator requires a separate confirmation to place the order.
 4. Try “₹300 ke andar veg biryani, moongfali nahi” and “Do kar do”. Open **Voice controls**. **Speak** fills an editable draft in supported browsers. Choose **Read replies** for spoken answers and totals. Recognition may run through the browser vendor's service. Twiggy stores no recordings. Type if speech is unavailable.
@@ -33,12 +53,6 @@ Try “Show veg biryani under ₹200” in Hyderabad with an empty cart and a hi
 
 Group menus show the viewer's own preferences. Adding a dish and checking out still require compatibility with everyone. A rejected edit could let someone infer a preference. The app does not promise complete privacy. A host can remove a guest, including their items, which also disables the current invite and invalidates old receipts.
 
-## Try the hosted app
-
-The first visit may take a minute while the free service wakes up. Create a demo account with a unique example email, a new password of at least 12 characters and a fictional delivery address. No email verification or password reset is available. The simulated ETA uses the selected city's centre. Avoid entering real personal details in the app or chat.
-
-Choose Hyderabad, Vegetarian, Peanut and a ₹3,000 budget. Open **Ask Genie**, enter **Order a veg dum biryani** and review the receipt. Close the receipt and send **make it two** to update the quantity. Only an explicit confirmation on a current receipt can place an order.
-
 ## Windows setup
 
 Use Node 22 or 24 with npm and an authorized copy of the Twiggy Genie v1 ZIP. Substitute the path to your archive below. Open PowerShell in the extracted folder with package.json. For a fresh installation run
@@ -51,9 +65,11 @@ npm.cmd start
 
 Open http://127.0.0.1:3000 in Chrome. Use this same hostname for receipt links. The dataset helper checks the v1 ZIP SHA-256 from the project spec, then extracts restaurants.json, dishes.json and intents.json into data/twiggy_genie_v1. Alternatively, set TWIGGY_DATA_URL to the private HTTPS archive URL and omit -Archive. If you already have the extracted files, set TWIGGY_DATA_DIR to that directory and skip the helper. The helper preserves existing JSON files. Starting the app validates 120 restaurants, 3,000 dishes and 25 dishes per restaurant. Local accounts persist in .twiggy-db. Run a single process per disk database. For PostgreSQL set DATABASE_URL before starting.
 
+For optional configuration, copy [.env.example](.env.example) to a private `.env`. After installing the catalogue, run `npm.cmd run build` and then `node --env-file=.env dist/src/main.js`. Normal `npm.cmd start` reads the shell environment. Leave both Gemini fields empty to use local rules. The archive helper reads `TWIGGY_DATA_URL` from its own process environment.
+
 ## Walkthrough
 
-1. Use the demo profile above. Sign out and sign back in with email and password to return to your cart. Accounts created before email login can still use **Sign in → Access an older account**.
+1. For a cart you can return to, use the returning-user login above and select Hyderabad, Vegetarian, Peanut and ₹3,000. Accounts created before email login can still use **Sign in → Access an older account**.
 2. Search for "Tiffin Express" to compare the two Hyderabad listings by cuisine, delivery time and rating. Try "biryani" and switch between Restaurants and Dishes. Select a card to browse its eligible menu. **Menu** jumps to a dish section. **Add** becomes a quantity control linked to the cart. Choose **Back to restaurants** to return. The food photos illustrate cuisines and may repeat. Catalogue numbers remain available to the agent.
 3. Ask Genie for "Show me the Masala Point menu" or "Menu for Tiffin Express". For duplicate names, select the restaurant by cuisine, rating or delivery time.
 4. Open a second tab and change the quantity. Confirming the old receipt must fail. Review the updated cart. In a fresh cart, try nine portions of the ₹228 Veg Dum Biryani (Large) at Masala Point. The ₹2,052 total requires two approvals. Track the simulated order or cancel before dispatch.
@@ -92,13 +108,21 @@ The evaluation runner creates a disposable browser account per intent and uses H
 
 ## MCP
 
-The server exposes nine tools, including the eight required for assessment and a `set_cart_item` helper. The standalone SDK check calls the eight required tools and verifies the helper's metadata. In production enable `TWIGGY_ENABLE_EVAL_TOKEN=1` only for the grading window. See [Deployment](DEPLOYMENT.md).
+The server exposes nine tools, including the eight required for assessment and a `set_cart_item` helper. The standalone SDK check calls the eight required tools and verifies the helper's metadata. The Round 2 configuration enables the public, rate-limited grader endpoint. See [Deployment](DEPLOYMENT.md).
 
 Use Streamable HTTP at http://127.0.0.1:3000/mcp with Authorization: Bearer followed by a space and the token. MCP_ALLOWED_ORIGINS accepts comma-separated exact browser origins for an Inspector client. The standalone script uses the official SDK. On an authorized deployment, node scripts/mcp-check.mjs https://your-host runs all eight tools on an isolated simulated grader account, including order creation and cancellation.
 
 POST /api/eval/token accepts JSON such as `{"diet":"veg","allergens":["peanut"],"city":"Hyderabad","budget":300}` and returns only a two-hour token for a new isolated grader account. Use search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order and cancel_order. set_cart_item is an extra helper with zero for removal. Prices use paise, profile budgets use rupees.
 
 For grader checkout, show the preview, request user confirmation and call place_order with its confirmation_id. Above ₹2,000 the first call returns HIGH_VALUE_CONFIRMATION_REQUIRED. After a distinct approval call preview_order with confirm_high_value_preview_id set to that ID, then retry place_order. The external client owns the user's confirmation UI. Browser-linked MCP accounts instead receive approval_url from preview_order. Open it in the signed-in browser to approve. Calling place_order with that same ID after approval returns the existing order.
+
+## AI usage log
+
+| Tool | Work it assisted with | How to check it |
+| --- | --- | --- |
+| ChatGPT and Codex | Architecture, TypeScript and SQL implementation, UI iterations, local test automation, deployment configuration and documentation | Inspect the Git changes, run the tests below and compare receipts with persisted orders. |
+| Gemini in Antigravity | A separate review supplied examples of search side effects, negation errors, voice language mismatch and gaps in the submission materials. | See the regression cases in `test/evening.test.ts`, `test/voice.test.mjs` and the Chrome checks. The review scores are unofficial. |
+| Gemini 3.1 Flash-Lite in the application | Converts unfamiliar prompts to a typed plan. The server checks the plan, assembles replies and enforces cart and approval rules. | The historical live run is recorded separately below. Offline tests and demo timings use the deterministic parser or injected provider responses. |
 
 ## Evaluation and verification
 
@@ -110,7 +134,9 @@ Live evaluations keep one provider request per approved slot at most. Reports di
 
 Commit `58a1f42` passed **150 of 150 tests with zero skips** using PostgreSQL 17.12 and PGlite. The previous version passed 118 tests. The additions include 30 audit regression tests and two hosting checks. PostgreSQL exercised duplicate checkout and cart edits for 50 rounds each, plus two forced orderings of writes. The standalone SDK client passed all eight required tools on loopback. Automated Chrome checks covered two accounts, guest removal, shared cart edits across 19 Hyderabad listings, the price suggestion, mobile checkout and simulated speech.
 
-The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. The 40 scenarios used 13 distinct prompts. Thirty-seven scenarios passed all three runs and three were blocked every time. There were 270 tool calls, 16 ms median and 32 ms p95 in a run alongside other tests. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
+With guest access and tool history enabled, Chrome exercised a fresh guest cart, checkout, cancellation and history clearing. Two accounts also completed a shared order. The standalone SDK client exercised all eight required tools using a new grader identity.
+
+The latest three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. The 40 scenarios used 13 distinct prompts. Thirty-seven scenarios passed all three runs and three were blocked every time. There were 270 tool calls. Local chat took 15 ms at the median and 25 ms at p95. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 
 ### Earlier benchmark
 

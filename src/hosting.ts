@@ -10,8 +10,11 @@ export function httpPolicy(env:NodeJS.ProcessEnv=process.env){
       throw Error('Expected explicit trusted proxy addresses or nonzero CIDR ranges');
     }
   }
+  // Existing manually managed Round 2 services may not inherit render.yaml.
+  // Keep the grader contract available there as well as in the local runner.
+  const roundTwo=env.TWIGGY_HOSTED==='1'&&env.RENDER==='true';
   const grading=env.TWIGGY_ENABLE_EVAL_TOKEN===undefined
-    ?env.NODE_ENV!=='production':env.TWIGGY_ENABLE_EVAL_TOKEN==='1';
+    ?env.NODE_ENV!=='production'||roundTwo:env.TWIGGY_ENABLE_EVAL_TOKEN==='1';
   return {trusted,grading};
 }
 export function requestSource(req:Request){

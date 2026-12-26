@@ -30,6 +30,10 @@
 <label>Password<input type="password" name="password" required autocomplete="new-password" minlength="12" maxlength="128" placeholder="12+ characters"></label>
 </div>
 <button type="submit" class="primary">Continue</button>
+<div class="demoAccess">
+  <button id="demoLogin" type="button" aria-describedby="demoNote">Try a demo account <span aria-hidden="true">→</span></button>
+  <small id="demoNote">Your own sample cart. Access ends at sign-out or after 8 hours.</small>
+</div>
 </section>
 <section id="preferencesStep" hidden>
 <button class="stepBack" type="button" id="stepBack">← Back</button>
@@ -82,7 +86,14 @@
 </div><div class="heroArt" aria-hidden="true"><div class="photo c8"></div></div>
 </section>
 <div id="limits" role="status" hidden></div>
-<div id="trace" role="status"></div><div id="choices" hidden></div>
+<section id="conversation" aria-label="Genie replies">
+  <div id="trace" role="status"></div>
+  <div class="traceControls">
+    <div id="turnSteps" hidden></div>
+    <details id="previousTurns" hidden><summary>Earlier replies</summary><div id="replyList"></div></details>
+  </div>
+  <div id="choices" hidden></div>
+</section>
 <div class="extras"><div id="prompts"></div><button id="picks">✦ Picks for you</button><button id="groups" hidden>Group orders</button></div>
 <div class="layout">
 <section class="browse">

@@ -82,13 +82,34 @@ export function browserRoutes(db:Db,features=featureFlags()){
     activePasswords++;
     try{return await work();}finally{activePasswords--;}
   }
-  router.post(['/signup','/login'],(req,res,next)=>{
+  router.post(['/signup','/login','/demo'],(req,res,next)=>{
     if(Date.now()>=windowEnd){attempts.clear();windowEnd=Date.now()+60000;}
     const source=requestSource(req);
     const count=(attempts.get(source)??0)+1;
     attempts.set(source,count);
     if(count>20){res.status(429).json({error:'TRY_AGAIN_LATER'});return;}
     next();
+  });
+  // Each reviewer receives a separate, time-limited browser identity. There is
+  // no reusable credential, shared order history or privileged grader scope.
+  router.post('/demo',async(req,res)=>{
+    if(!z.object({}).strict().safeParse(req.body).success){
+      res.status(400).json({error:'INVALID_ACTION'});return;
+    }
+    if(await browserActor(db,req)){
+      res.status(409).json({error:'ALREADY_SIGNED_IN'});return;
+    }
+    const id=randomUUID(),address='12 Garden Road',display_name='Guest';
+    const profile=browserProfile.parse({city:'Hyderabad',diet:'veg',budget:3000,allergens:['peanut']});
+    await db.transaction!(async tx=>{
+      await tx.query(`INSERT INTO eval_users(id,token_digest,profile,expires_at,scope)
+        VALUES($1,$2,$3::jsonb,now()+interval '8 hours','interactive')`,
+        [id,digest(secret()),JSON.stringify(profile)]);
+      await tx.query('INSERT INTO accounts(user_id,delivery_address,display_name) VALUES($1,$2,$3)',
+        [id,address,display_name]);
+      await signIn(tx,id,res);
+    });
+    res.status(201).json({profile,address,display_name});
   });
   router.post('/signup',async(req,res)=>{
     const input=signupSchema.safeParse(req.body);
@@ -122,7 +143,16 @@ export function browserRoutes(db:Db,features=featureFlags()){
   });
   router.post('/logout',async(req,res)=>{
     const token=readCookie(req);
-    if(token) await db.query('WITH ended AS (DELETE FROM browser_sessions WHERE digest=$1 RETURNING digest) DELETE FROM chat_memory WHERE session_key IN (SELECT digest FROM ended)',[digest(token)]);
+    // Demo accounts have no way to sign back in. End any linked MCP access
+    // with their session, while regular accounts manage MCP access separately.
+    if(token) await db.query(`WITH ended AS (
+        DELETE FROM browser_sessions WHERE digest=$1 RETURNING digest,user_id
+      ), cleared AS (
+        DELETE FROM chat_memory WHERE session_key IN (SELECT digest FROM ended)
+      )
+      UPDATE eval_users u SET expires_at=least(u.expires_at,now())
+      FROM ended e JOIN accounts a ON e.user_id=a.user_id
+      WHERE u.id=e.user_id AND a.email_digest IS NULL AND a.key_digest IS NULL`,[digest(token)]);
     res.clearCookie(cookieName,options).json({status:'ok'});
   });
   router.use(async(req,res,next)=>{

@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "npm run build && node --test --test-concurrency=1 test/voice.test.mjs dist/test/*.test.js",
-    "check:public": "npm run build && node --check public/app.js && node --check public/voice.js && node --check public/group.js && node --check public/controls.js && node --check public/menu.js && node --test --test-concurrency=1 test/voice.test.mjs dist/test/evening.test.js dist/test/postgres-races.test.js dist/test/hosting.test.js",
+    "check:public": "npm run build && node --check public/app.js && node --check public/voice.js && node --check public/turn-history.js && node --check public/group.js && node --check public/controls.js && node --check public/menu.js && node --test --test-concurrency=1 test/voice.test.mjs dist/test/evening.test.js dist/test/postgres-races.test.js dist/test/hosting.test.js",
     "build": "tsc",
     "benchmark": "npm run build && node scripts/interview.mjs",
     "interview": "npm run build && node scripts/interview.mjs --serve",

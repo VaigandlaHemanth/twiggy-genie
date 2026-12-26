@@ -248,8 +248,64 @@ try{
   await click('Send');await heading('Review your order');
   assert.match(await page.locator('#modal').innerText(),/2 × Veg Dum Biryani/i);
   assert.equal((await db.query('SELECT * FROM orders')).length,2);
+  // A reviewer can try checkout and inspect tools without sharing a password.
+  const guestContext=await browser.newContext({viewport:{width:390,height:844}});
+  const guest=await guestContext.newPage();
+  guest.on('pageerror',e=>failures.push(e.message));
+  guest.setDefaultTimeout(10000);
+  await guest.goto(root);
+  const press=name=>guest.getByRole('button',{name,exact:true}).first().click();
+  await press('Try a demo account');
+  await guest.locator('#chat input').fill('Order a veg dum biryani');
+  await press('Send');
+  await guest.getByRole('heading',{name:'Review your order'}).waitFor();
+  await press('Close');
+  const steps=guest.locator('#turnSteps summary');
+  await steps.click();
+  assert.deepEqual(await guest.locator('#turnSteps code').allTextContents(),
+    ['search_restaurants','add_to_cart','preview_order']);
+  assert.deepEqual(await guest.locator('#turnSteps small').allTextContents(),['4 restaurants','Done','Done']);
+  assert.doesNotMatch(await guest.locator('#turnSteps').innerText(),/\b[DR]\d{3,4}\b|preview_id|user_id|token|[a-f0-9]{8}-[a-f0-9]{4}/i);
+  assert(await guest.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  if(process.env.SCREEN_DIR) await guest.screenshot({path:process.env.SCREEN_DIR+'/steps.png'});
+  await guest.locator('#chat input').fill('Show my cart');await press('Send');
+  await guest.locator('#trace').getByText(/cart is up to date/).waitFor();
+  await guest.locator('#previousTurns>summary').click();
+  await guest.locator('#replyList summary').click();
+  assert.equal(await guest.locator('#replyList code').count(),3);
+  await guest.locator('#findTab').click();await guest.locator('#askTab').click();
+  assert.equal(await guest.locator('#turnSteps code').textContent(),'view_cart');
+  await press('Clear chat');await guest.locator('#trace').getByText(/Chat cleared/).waitFor();
+  assert.equal(await guest.locator('#conversation code').count(),0);
+  assert(await guest.locator('#previousTurns').isHidden());
+  // The reply history is bounded and clearing it preserved the cart.
+  for(let i=0;i<6;i++){
+    await guest.locator('#chat input').fill('Show my cart');await press('Send');
+    await guest.locator('#chat button:enabled').first().waitFor();
+    assert.equal(await guest.locator('#replyList article').count(),Math.min(i,4));
+  }
+  await guest.locator('#jump').click();
+  await press('Review order');await guest.getByRole('heading',{name:'Review your order'}).waitFor();
+  await guest.locator('#modal .primary').click();
+  await guest.getByRole('heading',{name:'Your order'}).waitFor();
+  guest.once('dialog',d=>d.accept());
+  await press('Cancel order');await guest.getByText('Cancelled',{exact:true}).waitFor();
+  assert.equal((await db.query('SELECT * FROM orders')).length,3);
+  await press('Close');
+  const secondTab=await guestContext.newPage();
+  await secondTab.goto(root);
+  await secondTab.locator('#chat input').fill('Show my cart');
+  await secondTab.getByRole('button',{name:'Send',exact:true}).click();
+  await secondTab.locator('#turnSteps summary').waitFor();
+  await press('Account');await press('Sign out');
+  await guest.locator('#login [name=email]').waitFor();
+  await secondTab.locator('#login [name=email]').waitFor({timeout:5000});
+  assert.equal(await secondTab.locator('#conversation code').count(),0);
+  assert.equal(await guest.locator('#replyList article').count(),0);
+  assert.equal(await guest.locator('#conversation code').count(),0);
+  await guestContext.close();
   assert.deepEqual(failures,[]);
-  console.log('Chrome passed signup, restaurant and dish search, hidden catalogue numbers, rating filters, menu navigation, cross-tab stale receipt, mobile layout, ordinary and high-value checkout, login, order tracking and streamed menu.');
+  console.log('Chrome passed signup, guest checkout and cancellation, tool steps and history resets, restaurant and dish search, hidden catalogue numbers, rating filters, menu navigation, cross-tab stale receipt, mobile layout, ordinary and high-value checkout, login, order tracking and streamed menu.');
 }finally{
   await browser?.close();
   server?.close();server?.closeAllConnections();await db.close();

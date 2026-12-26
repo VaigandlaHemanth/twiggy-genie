@@ -9,9 +9,11 @@ import {openDb,migrate} from '../src/db.js';
 const host='twiggy-example.onrender.com';
 const env={TWIGGY_HOSTED:'1',RENDER:'true',RENDER_EXTERNAL_HOSTNAME:host,NODE_ENV:'production',
   GEMINI_API_KEY:'mock',GEMINI_MODEL:'gemini-test',DATABASE_URL:'postgresql://demo:example@ep-test.neon.tech/demo?sslmode=require'};
-test('Grader access is explicit in production and broad proxy trust is rejected',()=>{
+test('Round 2 hosted mode keeps grader access and broad proxy trust is rejected',()=>{
   assert.equal(httpPolicy({NODE_ENV:'production'}).grading,false);
   assert.equal(httpPolicy({NODE_ENV:'production',TWIGGY_ENABLE_EVAL_TOKEN:'1'}).grading,true);
+  assert.equal(httpPolicy(env).grading,true);
+  assert.equal(httpPolicy({...env,TWIGGY_ENABLE_EVAL_TOKEN:'0'}).grading,false);
   assert.deepEqual(httpPolicy({TWIGGY_TRUSTED_PROXIES:'127.0.0.1, ::1'}).trusted,['127.0.0.1','::1']);
   for(const value of ['true','1','0.0.0.0/0','::/0','10.0.0.0/33']) assert.throws(()=>httpPolicy({TWIGGY_TRUSTED_PROXIES:value}));
 });
@@ -46,7 +48,7 @@ test('hosted mode requires a Render hostname, Neon and Gemini, with loopback by 
 });
 test('Render HTTP ingress uses the pinned HTTPS origin for signup and chat',async t=>{
   const db=await openDb();await migrate(db);
-  const server=makeApp(db,undefined,undefined,undefined,hosting(env).origin).listen(0,'127.0.0.1');
+  const server=makeApp(db,undefined,undefined,undefined,hosting(env).origin,undefined,httpPolicy(env)).listen(0,'127.0.0.1');
   t.after(async()=>{server.close();server.closeAllConnections();await db.close();});
   await once(server,'listening');
   const port=(server.address() as {port:number}).port;
@@ -63,6 +65,14 @@ test('Render HTTP ingress uses the pinned HTTPS origin for signup and chat',asyn
   assert.equal((await call('/healthz')).status,200);
   assert.equal((await call('/healthz',undefined,undefined,'localhost')).status,403);
   const profile={diet:'veg',allergens:[],city:'Delhi',budget:500};
+  const grader=await call('/api/eval/token',profile);
+  assert.equal(grader.status,201);
+  assert.deepEqual(Object.keys(JSON.parse(grader.text)),['token']);
+  assert.equal(grader.cookie,'');
+  const guest=await call('/api/browser/demo',{});
+  assert.equal(guest.status,201);
+  assert.match(guest.cookie,/^twiggy_session=/);
+  assert.equal((await call('/api/browser/me',undefined,undefined,host,guest.cookie)).status,200);
   assert.equal((await call('/api/browser/signup',profile,'http://'+host)).status,403);
   const signup=await call('/api/browser/signup',{profile,email:'host@example.test',
     password:'demo hosting sample',address:'42 Demo Street'});
