@@ -15,7 +15,7 @@ For a quick test, send **Order a veg dum biryani**, close the receipt and expand
 
 ## Feature status
 
-This table covers the source in this checkout. The last reported hosted checks covered the earlier build's Gemini health response and eight MCP tools. The new UI and flags still need verification on Render after a manual deployment. Allow up to a minute for the first visit after idle time. One reported wake-up took about 14 seconds.
+This table covers the source in this checkout. Hosted features depend on the deployed revision and environment settings. After each manual deployment, follow the verification steps in DEPLOYMENT.md. Allow up to a minute for the first visit after idle time. One reported wake-up took about 14 seconds.
 
 | Feature | Local behavior | Hosted dependency |
 | --- | --- | --- |
@@ -132,11 +132,11 @@ Live evaluations keep one provider request per approved slot at most. Reports di
 
 ### Local integration results on 26 December 2026
 
-Commit `fbc3f55` passed **151 of 151 tests with zero skips** using PostgreSQL 17.12 and PGlite. PostgreSQL exercised duplicate checkout and cart edits for 50 rounds each, plus two forced orderings of writes. A local test simulated the Render hostname and HTTPS origin, checking public grader access and the separate guest session.
+Commit `8934d2d` passed **162 of 162 tests with zero skips** using PostgreSQL 17.12 and PGlite. PostgreSQL exercised duplicate checkout and cart edits for 50 rounds each, plus two forced orderings of writes. A local test simulated the Render hostname and HTTPS origin, checking public grader access and the separate guest session.
 
 Chrome exercised a fresh guest cart, tool history, mobile checkout, cancellation and sign-out across two tabs. Two accounts also completed a shared order. The browser checks covered guest removal, shared cart edits across 19 Hyderabad listings, the price suggestion and simulated speech. The standalone SDK client exercised all eight required tools using a new grader identity on loopback.
 
-The latest three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. The 40 scenarios used 13 distinct prompts. Thirty-seven scenarios passed all three runs and three were blocked every time. There were 270 tool calls. Local chat took 15 ms at the median and 25 ms at p95. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
+The latest three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. The 40 scenarios used 13 distinct prompts. Thirty-seven scenarios passed all three runs and three were blocked every time. There were 267 tool calls. Local chat took 20.5 ms at the median and 63 ms at p95. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 
 ### Earlier benchmark
 
