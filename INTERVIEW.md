@@ -1,5 +1,13 @@
 # Show that Genie can say no
 
+## Before sharing your screen
+
+With the catalogue installed, run `npm.cmd run showcase` in the project folder. Open the two verified links printed in the terminal. The ports can change each time. Use fictional details for the app. The dashboard creates a separate disposable account. Both demos run locally without a Gemini key.
+
+For the last 30 seconds of a 90-second walkthrough, show the PostgreSQL test results. At commit `58a1f42`, all 150 checks passed with zero skipped. The four PostgreSQL race tests include two controlled cases. If an edit commits first, checkout rejects the outdated receipt. If checkout commits first, the delayed edit loses and the order retains the approved items. The in-memory dashboard alone cannot establish these database results.
+
+One local showcase run measured **7.3 ms median and 11.9 ms p95** across 20 repetitions of the same five turns. The server made zero planner calls on that workload. Quote the numbers from the current screen when presenting, and label them as local HTTP timings.
+
 ## A one-minute demo
 
 With the catalogue installed, run `npm.cmd run interview` from the project folder and open [the local dashboard](http://127.0.0.1:3190/). The terminal must stay open. **Run again** creates a new in-memory database, executes real HTTP requests and checks the stored order count. The page runs only on this machine.

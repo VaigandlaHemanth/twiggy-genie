@@ -19,6 +19,7 @@ try{
     if(error.code!=='EADDRINUSE') throw error;
     throw new Error('Port '+port+' is already in use. Stop the previous demo or set DEMO_PORT to a free port.');
   }
-  console.log('Open http://127.0.0.1:'+server.address().port+' in Chrome. Demo data resets on exit.');
+  if(process.send) process.send({port:server.address().port});
+  else console.log('Open http://127.0.0.1:'+server.address().port+' in Chrome. Demo data resets on exit.');
   for(const event of ['SIGINT','SIGTERM']) process.once(event,()=>server.close(()=>void db.close()));
 }catch(err){await db.close();throw err;}

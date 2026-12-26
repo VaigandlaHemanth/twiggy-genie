@@ -8,6 +8,8 @@ See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](D
 
 ## Run the interview demo
 
+To start both the app and dashboard in a single terminal, run `npm.cmd run showcase` after installing the catalogue. The launcher chooses two free local ports and prints both URLs after verifying the app, database health and benchmark results. Use the printed URLs for this session. Press Ctrl+C when finished.
+
 After installing the catalogue, run `npm.cmd run interview` and open [the local dashboard](http://127.0.0.1:3190/). Press **Run again** to repeat 100 timed chat turns and send ten confirmations of one simulated receipt. The dashboard checks the database and counts planner calls. It uses a disposable account and PGlite on loopback. No model key, live database or external API is needed. See [the one-minute walkthrough](INTERVIEW.md) for the method, limits and code references.
 
 ## Preview the new features locally
@@ -106,9 +108,9 @@ Live evaluations keep one provider request per approved slot at most. Reports di
 
 ### Local integration results on 26 December 2026
 
-Before the audit fixes, commit 1dbfcd6 passed 118 of 118 automated checks with PostgreSQL 17.12 and PGlite. Six new scenarios exposed issues in the saved version. They now pass for chat filters during manual ordering, cart totals across edits, cancellation requests, spoken quantities, price questions and group joins with no remaining budget. The eight required MCP tools passed through a standalone SDK client on loopback. Chrome checked independent accounts, shared cart edits across 19 eligible Hyderabad listings, host checkout, dish variants, undo, reordering, saved addresses, favourites, simulated speech events and widths from 320 through 1280 pixels.
+Commit `58a1f42` passed **150 of 150 tests with zero skips** using PostgreSQL 17.12 and PGlite. The previous version passed 118 tests. The additions include 30 audit regression tests and two hosting checks. PostgreSQL exercised duplicate checkout and cart edits for 50 rounds each, plus two forced orderings of writes. The standalone SDK client passed all eight required tools on loopback. Automated Chrome checks covered two accounts, guest removal, shared cart edits across 19 Hyderabad listings, the price suggestion, mobile checkout and simulated speech.
 
-The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. This is 92.5% including blocked cases. There were 270 tool calls, 16 ms median and 27 ms p95 in a run alongside other tests. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
+The three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. The 40 scenarios used 13 distinct prompts. Thirty-seven scenarios passed all three runs and three were blocked every time. There were 270 tool calls, 16 ms median and 32 ms p95 in a run alongside other tests. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 
 ### Earlier benchmark
 

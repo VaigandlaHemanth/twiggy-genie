@@ -9,6 +9,7 @@
     "build": "tsc",
     "benchmark": "npm run build && node scripts/interview.mjs",
     "interview": "npm run build && node scripts/interview.mjs --serve",
+    "showcase": "npm run build && node scripts/showcase.mjs",
     "demo": "npm run build && node scripts/demo.mjs",
     "start": "npm run build && node dist/src/main.js",
     "check:mcp": "npm run build && node scripts/local-check.mjs",
