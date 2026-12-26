@@ -132,9 +132,9 @@ Live evaluations keep one provider request per approved slot at most. Reports di
 
 ### Local integration results on 26 December 2026
 
-Commit `58a1f42` passed **150 of 150 tests with zero skips** using PostgreSQL 17.12 and PGlite. The previous version passed 118 tests. The additions include 30 audit regression tests and two hosting checks. PostgreSQL exercised duplicate checkout and cart edits for 50 rounds each, plus two forced orderings of writes. The standalone SDK client passed all eight required tools on loopback. Automated Chrome checks covered two accounts, guest removal, shared cart edits across 19 Hyderabad listings, the price suggestion, mobile checkout and simulated speech.
+Commit `fbc3f55` passed **151 of 151 tests with zero skips** using PostgreSQL 17.12 and PGlite. PostgreSQL exercised duplicate checkout and cart edits for 50 rounds each, plus two forced orderings of writes. A local test simulated the Render hostname and HTTPS origin, checking public grader access and the separate guest session.
 
-With guest access and tool history enabled, Chrome exercised a fresh guest cart, checkout, cancellation and history clearing. Two accounts also completed a shared order. The standalone SDK client exercised all eight required tools using a new grader identity.
+Chrome exercised a fresh guest cart, tool history, mobile checkout, cancellation and sign-out across two tabs. Two accounts also completed a shared order. The browser checks covered guest removal, shared cart edits across 19 Hyderabad listings, the price suggestion and simulated speech. The standalone SDK client exercised all eight required tools using a new grader identity on loopback.
 
 The latest three offline passes recorded **111 passed, 9 blocked, 0 failed** in 120 slots, with zero observed constraint violations and 51 simulated approvals. The 40 scenarios used 13 distinct prompts. Thirty-seven scenarios passed all three runs and three were blocked every time. There were 270 tool calls. Local chat took 15 ms at the median and 25 ms at p95. The 100-turn interactive demo repeats a narrower workload and reports its timings separately. No Gemini calls were made for this run. Live voice, weather and provider behavior on this revision still need separate hosted checks.
 

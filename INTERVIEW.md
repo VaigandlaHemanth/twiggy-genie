@@ -4,7 +4,7 @@
 
 With the catalogue installed, run `npm.cmd run showcase` in the project folder. Open the two verified links printed in the terminal. The ports can change each time. Use fictional details for the app. The dashboard creates a separate disposable account. Both demos run locally without a Gemini key.
 
-For the last 30 seconds of a 90-second walkthrough, show the PostgreSQL test results. At commit `58a1f42`, all 150 checks passed with zero skipped. The four PostgreSQL race tests include two controlled cases. If an edit commits first, checkout rejects the outdated receipt. If checkout commits first, the delayed edit loses and the order retains the approved items. The in-memory dashboard alone cannot establish these database results.
+For the last 30 seconds of a 90-second walkthrough, show the PostgreSQL test results. At commit `fbc3f55`, all 151 checks passed with zero skipped. The four PostgreSQL race tests include two controlled cases. If an edit commits first, checkout rejects the outdated receipt. If checkout commits first, the delayed edit loses and the order retains the approved items. The in-memory dashboard alone cannot establish these database results.
 
 One local showcase run measured **7.3 ms median and 11.9 ms p95** across 20 repetitions of the same five turns. The server made zero planner calls on that workload. Quote the numbers from the current screen when presenting, and label them as local HTTP timings.
 
@@ -22,6 +22,14 @@ With the catalogue installed, run `npm.cmd run interview` from the project folde
 Use a vegetarian Hyderabad profile with a saved cap above ₹300 and an empty cart. Ask “Show veg biryani under ₹200”. In the supplied catalogue a ₹228 option takes about 21 minutes. Ask the interviewer to pick a new budget. The server computes the difference from eligible catalogue entries, with no generated prices. Choosing **Try ₹228** repeats the search. The cart stays empty until you add something.
 
 Then review an item, search under a smaller budget and show that the original receipt still works. To demonstrate the opposite case, change a quantity in another tab and put it back. The old receipt can no longer authorize that cart revision.
+
+## Three-line project summary
+
+```text
+Twiggy Genie connects streaming food-ordering chat, a Gemini planner and eight MCP tools to one TypeScript and PostgreSQL service.
+The server checks diet, listed allergens, budget and ETA. Chat can prepare a receipt, and orders above ₹2,000 need a second approval.
+A version check and a unique preview ID prevent stale or duplicate simulated orders. PostgreSQL 17 tests force both orderings of a cart edit racing checkout.
+```
 
 ## What to show if they ask how
 
