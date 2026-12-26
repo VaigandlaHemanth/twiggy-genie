@@ -20,6 +20,7 @@ try{
   for(const name of names) assert(tools.some(x=>x.name===name),name);
   const hints=name=>tools.find(t=>t.name===name)?.annotations;
   assert.equal(hints('set_cart_item')?.destructiveHint,true);
+  assert.equal(hints('set_cart_item')?.idempotentHint,true);
   assert.equal(hints('add_to_cart')?.idempotentHint,false);
   assert.equal(hints('cancel_order')?.idempotentHint,true);
   assert.equal(hints('place_order')?.destructiveHint,true);
@@ -38,6 +39,8 @@ try{
   assert.equal(cart.quote.total_paise,dish.price_paise);
   const preview=await call('preview_order');
   assert.deepEqual(preview.quote,cart.quote);
+  const replay=await call('set_cart_item',{dish_id:dish.id,quantity:1});
+  assert.equal(replay.cart_version,cart.cart_version);
   const {order_id}=await call('place_order',{confirmation_id:preview.confirmation_id});
   assert.deepEqual((await call('track_order',{order_id})).order.quote,preview.quote);
   assert.equal((await call('cancel_order',{order_id})).order.state,'CANCELLED');

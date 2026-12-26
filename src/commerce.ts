@@ -112,6 +112,11 @@ export async function applyLines(db:Db,actor:Actor,lines:z.infer<typeof addInput
     const checked=await price(db,actor,restaurant,items);
     if(typeof checked==='string') return {status:checked};
   }
+  // An MCP retry of an absolute quantity must not expire an open receipt.
+  // Chat edits carry a revision and may also commit new restrictions.
+  if(replace&&expected===undefined&&(cart.items[lines[0].dish_id]??0)===lines[0].quantity){
+    return {status:'ok',cart_version:cart.version,items:cart.items};
+  }
   return saveCart(db,actor,cart,restaurant,items);
 }
 // Browser-only convenience actions use the same quote and conditional write as the tools.

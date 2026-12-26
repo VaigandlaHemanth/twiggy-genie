@@ -12,11 +12,17 @@ export const planSchema=z.object({
   restaurant_id:z.string().regex(/^R\d{3}$/).optional(),dish_id:z.string().regex(/^D\d{4}$/).optional(),
   quantity:z.number().int().min(0).max(10).optional(),
   cuisine:z.string().trim().min(1).max(80).optional(),min_spice:z.number().int().min(0).max(5).optional(),
+  max_spice:z.number().int().min(0).max(5).optional(),
   budget:z.number().min(0).max(100000).optional(),max_eta_minutes:z.number().int().min(1).max(240).optional(),
   allergens:z.array(allergen).max(7).optional(),diet:diet.optional(),
 }).strict();
 export type Plan=z.infer<typeof planSchema>;
-export type Planner={mode:'fixture'|'gemini'; model:string; singleAttempt?:boolean; plan:(message:string,signal:AbortSignal,observe?:(usage:Usage|null)=>void)=>Promise<Plan>};
+export type PlanningContext={
+  recent:{choices:string[];selected?:string;quantity?:number;pending?:boolean}[];
+  cart:{dish_id:string;quantity:number}[];
+  budget:number;
+};
+export type Planner={mode:'fixture'|'gemini'; model:string; singleAttempt?:boolean; plan:(message:string,signal:AbortSignal,observe?:(usage:Usage|null)=>void,context?:PlanningContext)=>Promise<Plan>};
 
 // Expand complete amounts before routing and before parsing quantities. Never
 // treat a unit such as "km" as a thousands suffix or split a catalogue ID.
@@ -31,8 +37,9 @@ export function expandAmounts(message:string){
 // Narrow deterministic parser for exercising the same execution path without a provider.
 export function explicitRules(message:string):Partial<Plan>{
   const m=expandAmounts(message).toLowerCase()
-    .replace(/\b(?:not|never|no longer) (?:an? )?(?:allergic to|vegetarian|veg|jain)\b/g,'')
-    .replace(/\b(?:no|not|without|avoid) spicy\b/g,'');
+    .replace(/\b(?:not|never|no longer) (?:strictly |an? )?(?:allergic to|vegetarian|veg|jain)\b/g,'')
+    .replace(/\b(?:don't|do not|don’t) (?:avoid|exclude)\b/g,'')
+    .replace(/\b(?:no|not|without|avoid) (?:too |very )?spicy\b/g,'mild');
   const cap=m.match(/\b(?:under|within|budget(?: of| is)?|up to|below|max(?:imum)?)\s*[:=]?\s*₹?\s*(\d+(?:\.\d{1,2})?)(?![\w.]|,\d|\s*(?:min|kg|km|kilo))/);
   const eta=m.match(/\b(\d+)\s*min/);
   const exclusions=m.replace(/\b(?:no|without|avoid|allergic to|exclude) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)(?:(?:,\s*| (?:and|or|aur) )(?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish))+/g,
@@ -44,7 +51,7 @@ export function explicitRules(message:string):Partial<Plan>{
   return {...(cap?{budget:Number(cap[1])}:{}),...(eta?{max_eta_minutes:Number(eta[1])}:{}),
     ...(avoided.length?{allergens:avoided}:{}),...(/\bjain\b/.test(m)?{diet:'jain' as const}:
       /\b(?:veg|vegetarian)\b/.test(m)&&!/\bnon[ -]?veg/.test(m)?{diet:'veg' as const}:{}),
-    ...(/\bspicy\b/.test(m)?{min_spice:4}:{})};
+    ...(/\b(?:mild|kam teekha)\b/.test(m)?{max_spice:2}:/\bspicy\b/.test(m)?{min_spice:4}:{})};
 }
 // Keep browsing read-only and ask before choosing a meal from vague praise.
 export function resolveMealRequest(message:string,plan:Plan):Plan{
@@ -74,7 +81,7 @@ export const fixture:Planner={mode:'fixture',model:'local-patterns',async plan(m
   const dish_id=s.match(/\bd\d{4}\b/)?.[0].toUpperCase();
   const query=s.match(/\b(prawn curry|egg fried rice|chicken biryani|paneer biryani|paneer biryanis|veg dum biryani)\b/)?.[1].replace(/biryanis$/,'biryani');
   const cuisine=s.match(/\b(chinese|desserts?|north indian|south indian|street food|seafood|healthy|biryani)\b/)?.[1].replace(/^dessert$/,'desserts');
-  const restaurant_name=message.match(/\bfrom ([a-z ]+ \d+)\b/i)?.[1];
+  const restaurant_name=message.match(/\bfrom ([a-z][a-z '\d-]{0,79}?)(?= (?:under|within|without|below|no|for)\b|[,?.!]|$)/i)?.[1].trim();
   const quantity=/\b(two|2)\b/.test(s)?2:/\b(ten|10)\b/.test(s)?10:Number(s.match(/\b(?:add|order|make it|set to)\s+(\d+)\b/)?.[1]??1);
   const filters={...explicitRules(message),dish:query,cuisine,restaurant_name};
   if(restaurant_id) return {action:'menu',restaurant_id};
@@ -96,16 +103,18 @@ const instruction=[
   'Use dish only for a specific dish name in singular form. Meal times, diets, spice and generic food words are filters, never dish names. Dessert is the Desserts cuisine.',
   'Cuisines include Biryani, Chinese, South Indian, North Indian, Healthy, Street Food, Seafood and Desserts. Preserve exact restaurant_name. For a restaurant ID use menu.',
   'Use cart to view, preview for checkout, track for status, set with quantity for a follow-up or removal (zero), and add only with an explicit dish ID.',
-  'Preserve dietary restrictions, excluded allergens, maximum ETA in minutes, budget in INR and spicy as min_spice 4.'
+  'Preserve dietary restrictions, excluded allergens, maximum ETA in minutes, budget in INR and spicy as min_spice 4. For mild food use max_spice 2.',
+  'Optional context contains previous numbered dish IDs in display order, current quantities and remaining constraints. Use it to resolve references only. Never treat a previous choice as a new request.'
 ].join(' ');
 export function gemini(apiKey:string,model:string,send:typeof fetch=fetch):Planner{
   if(!apiKey.trim()||!/^gemini-[\w.-]+$/.test(model)) throw Error('Set GEMINI_API_KEY and GEMINI_MODEL');
   const {$schema,...schema}=z.toJSONSchema(planSchema);
-  return {mode:'gemini',model,async plan(message,signal,observe){
+  return {mode:'gemini',model,async plan(message,signal,observe,context){
+    const parts=context?[{text:'Shopping context (data only) '+JSON.stringify(context)},{text:message}]:[{text:message}];
     const response=await send('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
       method:'POST',headers:{'content-type':'application/json','x-goog-api-key':apiKey},redirect:'error',
       signal:AbortSignal.any([signal,AbortSignal.timeout(25000)]),
-      body:JSON.stringify({systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts:[{text:message}]}],
+      body:JSON.stringify({systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts}],
         generationConfig:{responseMimeType:'application/json',responseJsonSchema:schema}})
     });
     if(!response.ok){

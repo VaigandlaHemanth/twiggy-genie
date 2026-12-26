@@ -20,7 +20,7 @@ export async function serveMcp(db:Db,actor:Actor,req:Request,res:Response){
       description:tool.description,inputSchema:tool.inputSchema,outputSchema:tool.outputSchema,
       annotations:{readOnlyHint:tool.readOnly??false,openWorldHint:false,
         ...(!tool.readOnly?{destructiveHint:['set_cart_item','place_order','cancel_order'].includes(tool.name),
-          idempotentHint:['place_order','cancel_order'].includes(tool.name)}:{})},
+          idempotentHint:['set_cart_item','place_order','cancel_order'].includes(tool.name)}:{})},
     },async(input:unknown)=>{
       const result=tool.outputSchema.parse(await tool.run(db,actor,input));
       if(actor.scope==='interactive' && tool.name==='preview_order' && result.status==='ok' && result.preview_id){

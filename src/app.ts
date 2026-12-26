@@ -110,10 +110,10 @@ export function makeApp(db:Db,limits:TokenLimits=defaultTokenLimits,planner:Plan
         res.setHeader('Retry-After',String(slot.retryAfter));
         res.status(429).json({error:'CHAT_RATE_LIMIT'});return;
       }
-      const measured:Planner={...base,plan(message,signal){
+      const measured:Planner={...base,plan(message,signal,_observe,context){
         if(!remote) return base.plan(message,signal);
         const i=attempts.push(null)-1;
-        return base.plan(message,signal,u=>{attempts[i]=u;});
+        return base.plan(message,signal,u=>{attempts[i]=u;},context);
       }};
       const provider=recover(measured,async()=>(await reserve()).allowed,
         seconds=>{cooldown=Math.max(cooldown,Date.now()+1000*seconds);});

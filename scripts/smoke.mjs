@@ -283,6 +283,7 @@ try{
   await guest.locator('#chat input').fill('Show my cart');await press('Send');
   await guest.locator('#trace').getByText(/cart is up to date/).waitFor();
   await guest.locator('#previousTurns>summary').click();
+  assert.equal(await guest.locator('#replyList .pastQuestion').textContent(),'You · Order a veg dum biryani');
   await guest.locator('#replyList summary').click();
   assert.equal(await guest.locator('#replyList code').count(),3);
   await guest.locator('#findTab').click();await guest.locator('#askTab').click();

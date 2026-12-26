@@ -1,5 +1,5 @@
-// A page-local view of the last five replies. Never copy user prompts, tool
-// arguments, raw results, identifiers, approval links or credentials into it.
+// Page-local only. Retain a question after the server's sensitive-input check.
+// Never retain tool arguments, raw results, approval links or credentials.
 const names={
   search_restaurants:'Search restaurants',
   get_menu:'Open menu',
@@ -28,16 +28,17 @@ function outcome(tool,result){
 
 export function turnHistory({$,el}){
   const current=$('turnSteps'),past=$('previousTurns'),list=$('replyList');
-  let revision=0,started=false,pending,steps;
+  let revision=0,started=false,pending,steps,question;
   function clear(){
     revision++;
-    started=false;pending=steps=undefined;
+    started=false;pending=steps=question=undefined;
     current.replaceChildren();list.replaceChildren();$('trace').replaceChildren();
     current.hidden=past.hidden=true;past.open=false;
   }
   function begin(){
     if(started&&$('trace').textContent){
       const old=el('article');
+      if(question) old.append(el('p','You · '+question,'pastQuestion'));
       old.append(el('p',$('trace').textContent));
       const details=current.firstElementChild;
       if(details){details.open=false;old.append(details);}
@@ -45,14 +46,17 @@ export function turnHistory({$,el}){
       while(list.childElementCount>4) list.lastElementChild.remove();
       past.hidden=false;
     }
-    started=true;pending=steps=undefined;
+    started=true;pending=steps=question=undefined;
     current.replaceChildren();current.hidden=true;past.open=false;
   }
   function finish(){
     if(pending) pending.status.textContent='Interrupted';
     pending=undefined;
   }
-  function observe(event){
+  function observe(event,prompt){
+    if(event.type==='turn_start'&&event.sensitive===false&&!/https?:|\b[DR]\d{3,4}\b|@|[\w-]{30,}/i.test(prompt)){
+      question=prompt;
+    }
     if(event.type==='tool_start'&&Object.hasOwn(names,event.tool)){
       finish();
       if(!steps){

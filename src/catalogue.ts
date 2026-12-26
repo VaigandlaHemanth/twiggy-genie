@@ -102,6 +102,7 @@ export const searchInput=z.object({
   min_rating:z.number().min(0).max(5).optional(),
   max_eta_minutes:z.number().int().positive().optional(),
   min_spice:z.number().int().min(0).max(5).optional(),
+  max_spice:z.number().int().min(0).max(5).optional(),
   limit:z.number().int().min(1).max(20).default(5),
 }).strict();
 const searchDish=menuDish.extend({eta_minutes:z.number().int().nonnegative()});
@@ -128,6 +129,7 @@ async function candidates(db:Db,p:Profile,f:z.infer<typeof searchInput>){
     if(f.cuisine&&!r.cuisine.toLowerCase().includes(f.cuisine.toLowerCase())) continue;
     if(r.rating<(f.min_rating??0)||!eligible(d,p)||(f.veg_only&&d.veg_type!=='veg')) continue;
     if(d.price*100>(f.max_price_paise??Infinity)||d.spice_level<(f.min_spice??0)) continue;
+    if(d.spice_level>(f.max_spice??5)) continue;
     const travel_minutes=travelMinutes(r);
     const eta_minutes=d.prep_minutes+travel_minutes;
     if(eta_minutes>Math.min(f.max_eta_minutes??Infinity,p.max_eta_minutes??Infinity)) continue;

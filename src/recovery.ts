@@ -11,14 +11,14 @@ export function transient(error:unknown){
 // Wrap planning only. No retry can repeat a tool call or a cart mutation.
 export function recover(provider:Planner,reserve:()=>Promise<boolean>,coolDown:(seconds:number)=>void):Planner{
   if(provider.mode!=='gemini') return provider;
-  return {...provider,async plan(message,signal,observe){
+  return {...provider,async plan(message,signal,observe,context){
     const stop=AbortSignal.any([signal,AbortSignal.timeout(25000)]);
     for(let i=0;;i++){
       stop.throwIfAborted();
       if(i && !await reserve()) throw Error('CHAT_RATE_LIMIT');
       try{
         const attempt=i||provider.singleAttempt?stop:AbortSignal.any([stop,AbortSignal.timeout(12500)]);
-        return await provider.plan(message,attempt,observe);
+        return await provider.plan(message,attempt,observe,context);
       }catch(error){
         if(error instanceof Error&&error.message==='MODEL_HTTP_429'){
           const hint=(error as {quotaHint?:{retry_after_seconds?:number}}).quotaHint;

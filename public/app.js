@@ -678,7 +678,7 @@ submit('chat',async f=>{
     const events=(buffer+chunk).split('\n\n');buffer=events.pop();
     for(const event of events){
       const data=JSON.parse(event.split('\n').find(x=>x.startsWith('data: ')).slice(6));
-      turns.observe(data);
+      turns.observe(data,f.message);
       if(data.type==='tool_start'){
         $('trace').textContent=(progressText[data.tool]||'Checking your request')+'…';
       }

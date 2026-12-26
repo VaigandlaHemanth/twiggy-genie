@@ -1,17 +1,18 @@
 import type {Db} from './db.js';
 import type {Actor} from './auth.js';
 import {tighten,type Profile} from './catalogue.js';
-import {expandAmounts,explicitRules,type Plan} from './planner.js';
+import {expandAmounts,explicitRules,type Plan,type PlanningContext} from './planner.js';
 import {parseRupees} from '../public/rupees.js';
 
-type Query=Pick<Plan,'dish'|'cuisine'|'restaurant_name'|'min_spice'|'restaurant_id'>;
+type Query=Pick<Plan,'dish'|'cuisine'|'restaurant_name'|'min_spice'|'max_spice'|'restaurant_id'>;
 type Turn={
   version:number; revision:number; profile:Profile; choices:string[]; query?:Query;
   selected?:string; quantity?:number; pending?:boolean; restaurants?:string[];
 };
 export type Context={
   committed:Profile; hasCart:boolean; key:string; turns:Turn[]; state:Turn; message:string; local?:Plan; reference?:string;
-  problem?:string; sensitive:boolean;
+  problem?:string; sensitive:boolean; planning?:PlanningContext;
+  followup?:'balance'|'compare'|'cheaper';
 };
 const words:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,ek:1,do:2,teen:3,chaar:4,paanch:5};
 const allergens:Record<string,string>={moongfali:'peanut',mungfali:'peanut',moongphali:'peanut',doodh:'dairy',anda:'egg',ande:'egg'};
@@ -22,6 +23,16 @@ export function normalize(message:string){
   const amount=parseRupees(text);
   if(amount!==undefined&&(/k$|,/.test(text)||/^(?:₹|rs|inr)/.test(text))) return 'under ₹'+amount;
   return expandAmounts(text)
+    .replace(/^show [a-z ]+,?\s+no wait[ ,]+(?:actually )?(?=show )/,'')
+    .replace(/^do you (?:have|serve|offer) (.+?)\??$/,'show $1')
+    .replace(/^do (?=(?:veg dum biryani|paneer biryani|chicken biryani|lemon rice|samosas?)$)/,'order 2 ')
+    .replace(/\bnot (?:too |very )?spicy\b|\bkam teekha\b/g,'mild')
+    .replace(/^(?:i(?: am|'m) )?not strictly (?:veg|vegetarian)[, ]+(?=show|find|list|browse)/,'')
+    .replace(/^(?:do not|don't|don’t) (?:avoid|exclude) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)[, ]+(?=show|find|list|browse)/,'')
+    .replace(/\bbiriyani(s?)\b/g,'biryani$1')
+    .replace(/एक/g,'ek').replace(/दम/g,'dum').replace(/और/g,'and').replace(/पनीर/g,'paneer')
+    .replace(/^(\d+) log(?:o|on)? ke liye /,'order $1 ')
+    .replace(/₹?(\d+(?:\.\d+)?) per person ke andar/g,'under ₹$1 per person')
     .replace(/^(?:my )?budget(?: of| is)?\s*[:=]?\s*(₹?\d+(?:\.\d{1,2})?)$/,'under $1')
     .replace(/^(₹?\d+(?:\.\d{1,2})?) budget$/,'under $1')
     .replace(/^no rush[, ]+(?=show|list|browse|find)/,'')
@@ -32,6 +43,7 @@ export function normalize(message:string){
     .replace(/\b(no|avoid|without|exclude) nuts?\b/g,'no peanuts and tree nuts')
     .replace(/\b(dikhao|dikha do)\b/g,'show').replace(/[.!]+$/,'')
     .replace(/\b(moongfali|mungfali|moongphali|doodh|anda|ande)\b/g,s=>allergens[s])
+    .replace(/\bbina (peanuts?|dairy|eggs?|soy|gluten) aur (peanuts?|dairy|eggs?|soy|gluten) ke\b/g,'without $1 and $2')
     .replace(/\b(peanuts?|dairy|eggs?|soy|gluten|shellfish|tree nuts?)\s+(?:nahi[n]?|mat (?:daalna|dalna|dalo|daalo))\b/g,'no $1')
     .replace(/\b(?:bina|bagair)\s+(tree nuts?|[a-z]+)(?:\s+ke)?\b/g,'without $1')
     .replace(/₹?\s*(\d+(?:\.\d+)?)\s*(?:rs\.?|rupaye|rupees?)?\s*ke (?:andar|neeche)\b/g,' under $1 ')
@@ -55,7 +67,7 @@ function localBrowse(message:string,filters:Partial<Plan>):Plan|undefined{
     .replace(/ (?:without|no|avoid) (?:peanuts?|tree nuts?|dairy|soy|gluten|eggs?|shellfish)$/,'')
     .replace(/ within \d{1,3} (?:min|minutes?)$/,'')
     .replace(/ (?:under|below|up to) ₹?\d{1,5}(?:\.\d{1,2})?$/,'');
-  const match=request.match(/^(?:show|find|list|browse)(?: me)? (?:(?:veg|vegetarian|jain|spicy) )?(biryani|north indian|south indian|street food|chinese|seafood|healthy|desserts?|restaurants|food|dishes)$/);
+  const match=request.replace(/\bmild /,'').match(/^(?:show|find|list|browse)(?: me)? (?:(?:veg|vegetarian|jain|spicy) )?(biryani|north indian|south indian|street food|chinese|seafood|healthy|desserts?|restaurants|food|dishes)$/);
   if(!match) return;
   const cuisine=/^(restaurants|food|dishes)$/.test(match[1])?undefined:match[1].replace(/^dessert$/,'desserts');
   return {action:'search',cuisine,...(cuisine==='biryani'?{dish:'biryani'}:{}),...filters};
@@ -64,6 +76,22 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   const {message:m,state}=c;
   const prior=c.turns.at(-1);
   if(c.sensitive) return;
+  if(/^(?:how much (?:budget|money) (?:do i have |is )?left|(?:remaining|available) budget)\??$/.test(m)){
+    c.followup='balance';return {action:'cart'};
+  }
+  if(/^(?:swap|replace) (?:it|that|this) (?:for|with) (?:something|a) cheaper/.test(m)){
+    c.followup='cheaper';return {action:'cart'};
+  }
+  if(/^(?:which|what) (?:one |dish )?is (?:the )?(?:least spicy|fastest)(?: and (?:the )?(?:least spicy|fastest))?\??$/.test(m)){
+    if(staleTurn||!state.choices.length){c.problem=stale;return;}
+    c.followup='compare';return {action:'search'};
+  }
+  if(/\b(?:whole team|whole group|entire team|everyone in my team)\b/.test(m)&&!/\b\d+\b/.test(m)){
+    c.problem='How many people should I plan for? Choose 1 to 10 portions.';return;
+  }
+  if(/^(?:please )?(?:order|get me|add) (?:a )?biryani$/.test(m)){
+    c.problem='Which biryani would you like? You can also ask to see the options.';return;
+  }
   // A denial of a preference never opts a user in or out of a saved exclusion.
   if(/\b(?:not|never|no longer|isn't|aren't|wasn't|amn't) (?:an? )?(?:allergic|veg|vegetarian|vegan|jain)\b|\b(?:don't|do not) have (?:an? )?.*allerg/.test(m)){
     c.problem='Your saved preferences are unchanged. To change them, open Account and edit your preferences.';return;
@@ -74,7 +102,7 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
   if(/^no rush[, ]*$/.test(m)){
     c.problem='What would you like to browse? You can set a delivery time if you need one.';return;
   }
-  if(/^do\b(?! not\b)/.test(m)){
+  if(/^do\b(?! not\b)|\b(?:don't|do not|don’t) (?:avoid|exclude)\b|\bnot strictly (?:veg|vegetarian)\b/.test(m)){
     c.problem='Which dish or restaurant should I check? Your cart is unchanged.';return;
   }
   if(/\b(cancel|cancellation|cancelled|refund)\b/.test(m)){
@@ -170,8 +198,8 @@ export function localRequest(c:Context,staleTurn:boolean):Plan|undefined{
 // Read the cart revision and session history together. A browser menu and a
 // chat turn use the same constraints and discard stale references identically.
 async function contextState(db:Db,actor:Actor,key:string){
-  const [cart]=await db.query<{version:number;restrictions:Profile|null;turns:Turn[]|null}>(`
-    SELECT COALESCE(c.version,0) AS version,c.restrictions,m.turns
+  const [cart]=await db.query<{version:number;restrictions:Profile|null;items:Record<string,number>|null;turns:Turn[]|null}>(`
+    SELECT COALESCE(c.version,0) AS version,c.restrictions,c.items,m.turns
     FROM (SELECT $1::uuid AS id) u LEFT JOIN carts c ON c.user_id=u.id
     LEFT JOIN chat_memory m ON m.session_key=$2 AND m.user_id=u.id AND m.expires_at>now()`,[actor.id,key]);
   const last=cart.turns?.at(-1);
@@ -181,18 +209,25 @@ async function contextState(db:Db,actor:Actor,key:string){
   const state:Turn=structuredClone(turns.at(-1)??{choices:[],revision,version:cart.version,profile:actor.profile});
   const committed=tighten(actor.profile,cart.restrictions);
   state.profile=tighten(committed,state.profile);
-  return {state,turns,staleTurn,committed,hasCart:!!cart.restrictions};
+  return {state,turns,staleTurn,committed,hasCart:!!cart.restrictions,items:cart.items};
 }
 export async function shoppingActor(db:Db,actor:Actor,key:string):Promise<Actor>{
   const {state}=await contextState(db,actor,key);
   return {...actor,profile:state.profile};
 }
 export async function prepareChat(db:Db,actor:Actor,key:string,input:string):Promise<Context>{
-  const {state,turns,staleTurn,committed,hasCart}=await contextState(db,actor,key);
-  const sensitive=/(?:^|[^\w-])(?:[\w-]{43}(?![\w-])|(?:AIza|AQ\.)[\w-]{30,})/.test(input);
+  const {state,turns,staleTurn,committed,hasCart,items}=await contextState(db,actor,key);
+  const sensitive=/(?:^|[^\w-])(?:[\w-]{43}(?![\w-])|(?:AIza|AQ\.)[\w-]{30,}|(?:sk-(?:proj-)?|gh[pousr]_|github_pat_)[\w-]{8,}|Bearer\s+[\w.-]{8,})/i.test(input);
   const message=normalize(input);
   const c:Context={key,state,turns,message,sensitive,committed,hasCart};
   c.local=localRequest(c,staleTurn);
+  // Never send raw past messages, login data, delivery addresses or profile
+  // exclusions. The server rechecks all persistent limits after planning.
+  if(!sensitive&&!c.local&&!c.problem&&(turns.length||items)){
+    c.planning={budget:state.profile.budget,
+      recent:turns.slice(-3).map(t=>({choices:t.choices.slice(0,30),selected:t.selected,quantity:t.quantity,pending:t.pending})),
+      cart:Object.entries(items??{}).map(([dish_id,quantity])=>({dish_id,quantity}))};
+  }
   return c;
 }
 

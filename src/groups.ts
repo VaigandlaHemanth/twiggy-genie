@@ -15,10 +15,24 @@ const join=z.object({invite:z.string().regex(/^[\w-]{43}$/)}).strict();
 const failure=(error='GROUP_UNAVAILABLE')=>({error});
 
 // Serialize joins, edits and approvals on the draft. Profile rows stay stable until commit.
-async function members(tx:Db,id:string){
-  return tx.query<Member>(`SELECT m.user_id,m.items,u.profile,u.profile_version
+async function members(tx:Db,group:Draft){
+  const rows=await tx.query<Member & {active:boolean}>(`SELECT m.user_id,m.items,u.profile,u.profile_version,
+      u.expires_at>clock_timestamp() AS active
     FROM group_members m JOIN eval_users u ON u.id=m.user_id
-    WHERE group_id=$1 ORDER BY m.joined_at,m.user_id FOR SHARE OF u`,[id]);
+    WHERE group_id=$1 ORDER BY m.joined_at,m.user_id FOR SHARE OF u`,[group.id]);
+  const active=rows.filter(m=>m.active);
+  if(!active.some(m=>m.user_id===group.host)){
+    await tx.query('UPDATE group_drafts SET closed=true,invite_hash=NULL,version=version+1 WHERE id=$1',[group.id]);
+    return [];
+  }
+  // The caller holds the draft lock. Drop expired guests and their items
+  // together, invalidating any receipt or participant index from before expiry.
+  if(active.length!==rows.length){
+    await tx.query('DELETE FROM group_members WHERE group_id=$1 AND user_id=ANY($2::uuid[])',
+      [group.id,rows.filter(m=>!m.active).map(m=>m.user_id)]);
+    await bump(tx,group);
+  }
+  return active;
 }
 function restrictions(group:Draft,people:Member[]){
   const host=people.find(m=>m.user_id===group.host)!;
@@ -126,8 +140,10 @@ export function groupRoutes(db:Db){
   router.get('/',async(_req,res)=>{
     const rows=await db.query(`SELECT g.id,g.host=$1 AS host,r.body->>'name' AS restaurant,g.restaurant_id,
       r.body->>'cuisine' AS cuisine,g.expires_at,
-      (SELECT count(*)::int FROM group_members p WHERE p.group_id=g.id) AS members
+      (SELECT count(*)::int FROM group_members p JOIN eval_users u ON u.id=p.user_id
+        WHERE p.group_id=g.id AND u.expires_at>now()) AS members
       FROM group_members m JOIN group_drafts g ON g.id=m.group_id JOIN restaurants r ON r.id=g.restaurant_id
+      JOIN eval_users h ON h.id=g.host AND h.expires_at>now()
       WHERE m.user_id=$1 AND NOT g.closed AND g.expires_at>now() ORDER BY g.expires_at DESC LIMIT 20`,[res.locals.actor.id]);
     res.json({groups:rows});
   });
@@ -153,7 +169,8 @@ export function groupRoutes(db:Db){
       const [g]=await tx.query<Draft>(`SELECT * FROM group_drafts WHERE invite_hash=$1 AND
         NOT closed AND expires_at>now() FOR UPDATE`,[digest(input.data.invite)]);
       if(!g) return failure();
-      const people=await members(tx,g.id);
+      const people=await members(tx,g);
+      if(!people.length) return failure();
       if(people.some(m=>m.user_id===actor.id)) return {id:g.id};
       if(people.length>=10 || actor.profile.city!==restrictions(g,people).city) return failure('GROUP_CONFLICT');
       const joined=[...people,{user_id:actor.id,profile:actor.profile,profile_version:actor.profile_version!,items:{}}];
@@ -194,7 +211,7 @@ export function groupRoutes(db:Db){
         }
       }
       if(!g.active||g.closed) return failure();
-      const people=await members(tx,g.id);
+      const people=await members(tx,g);
       if(!people.some(m=>m.user_id===actor.id)) return failure();
       if(action==='remove'&&host){
         // A participant index is meaningful only at this locked revision.

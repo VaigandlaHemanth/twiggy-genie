@@ -87,6 +87,94 @@ const example={action:'cart'} as const;
 function mock(plan:Planner['plan']):Planner{return {mode:'gemini',model:'gemini-test',plan};}
 const signal=new AbortController().signal;
 
+test('Release · recognized credential formats stay out of planning and history',async()=>{
+  let calls=0;
+  const c=await client({},await serve(mock(async()=>{calls++;return example;})));
+  for(const prefix of ['sk-proj-','ghp_','github_pat_','Bearer ']){
+    const t=await c.turn('use '+prefix+'sample'.repeat(7));
+    assert.equal(t.outcome,'refusal');assert.equal(t.events[0].sensitive,true);
+  }
+  assert.equal(calls,0);
+  assert.equal((await db.query('SELECT 1 FROM chat_memory WHERE user_id=$1',[c.actor.id])).length,0);
+});
+test('Release · structured context reaches Gemini without previous prompts or personal data',async()=>{
+  let sent='';
+  const provider=gemini('mock','gemini-test',async(_url,init)=>{
+    sent=String(init?.body);
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"action":"clarify"}'}]}}]});
+  });
+  const c=await client({},await serve(provider));
+  await c.turn('show food under ₹250');await c.turn('add the second one');
+  const t=await c.turn('What else could go with that meal?');
+  assert.equal(t.outcome,'clarify');
+  const parts=JSON.parse(sent).contents[0].parts;
+  assert.equal(parts.length,2);assert.match(parts[1].text,/what else/);
+  const data=JSON.parse(parts[0].text.slice(parts[0].text.indexOf('{')));
+  assert.equal(data.recent.length,2);assert.equal(data.cart[0].quantity,1);
+  assert.equal(data.budget,250);
+  for(const value of [c.email,c.actor.id,'7 Test Lane','show food under','add the second']) assert(!sent.includes(value));
+});
+test('Release · distinguish English questions from a Hindi quantity',async()=>{
+  const c=await client();
+  assert.equal((await c.turn('Do you have Jain food?')).outcome,'results');
+  assert.equal((await c.cart()).shopping_profile.diet,'jain');
+  const other=await client();
+  const t=await other.turn('do veg dum biryani');
+  assert.equal(t.outcome,'proposal');assert.equal(t.quote.lines[0].quantity,2);
+  assert.equal(normalize('एक वेज दम बिरयानी और एक पनीर बिरयानी चाहिए'),'order 1 veg dum biryani and ek paneer biryani');
+  assert.equal(normalize('Order 1 veg dum biriyani and 1 paneer biriyani'),'order 1 veg dum biryani and 1 paneer biryani');
+});
+test('Release · respect corrections and avoid inverting diet or spice requests',async()=>{
+  const c=await client({diet:'nonveg'});
+  for(const text of ['I am not strictly vegetarian, show biryani',"don't avoid peanuts, show biryani",
+    'Show Chinese, no wait actually show biryani']){
+    const t=await c.turn(text);
+    assert.equal(t.outcome,'results',text);
+    assert.equal(t.events.find(e=>e.type==='tool_start').args.cuisine,'biryani');
+    const cart=await c.cart();
+    assert.equal(cart.shopping_profile.diet,'nonveg');assert.deepEqual(cart.shopping_profile.allergens,[]);
+  }
+  for(const text of ['kam teekha biryani dikhao','Show biryani not too spicy under ₹350']){
+    const t=await c.turn(text);
+    const args=t.events.find(e=>e.type==='tool_start').args;
+    assert.equal(args.max_spice,2);assert.equal(args.min_spice,0);
+  }
+  const saved=await client({allergens:['peanut']});
+  await saved.turn("don't avoid peanuts, show biryani");
+  assert.equal((await saved.add('D9103')).status,'DISH_NOT_ALLOWED');
+});
+test('Release · clarify broad orders and preserve exclusions for a shared allowance',async()=>{
+  const c=await client();
+  for(const text of ['order biryani','Get enough biryani for my whole team']){
+    assert.equal((await c.turn(text)).outcome,'clarify');
+    assert.deepEqual((await c.cart()).items,{});
+  }
+  const t=await c.turn('2 logo ke liye veg biryani, ₹300 per person ke andar, bina moongfali aur doodh ke');
+  assert.equal(t.quote.lines[0].quantity,2);assert.equal(t.quote.receipt.budget_paise,60000);
+  assert.deepEqual(t.quote.receipt.excluded_allergens.sort(),['dairy','peanut']);
+});
+test('Release · compare displayed dishes, calculate balance and suggest a cheaper dish without editing',async()=>{
+  const c=await client();
+  await c.turn('show veg biryani');
+  const text=async(message:string)=>(await c.turn(message)).events.find(e=>e.type==='text_delta').text;
+  assert.match(await text('Which one is least spicy and fastest?'),/spice .*min/);
+  await c.turn('order veg dum biryani');
+  const before=await c.cart();
+  assert.match(await text('How much budget do I have left?'),/₹2772/);
+  assert.match(await text('Swap it for something cheaper'),/save ₹148/);
+  assert.equal((await c.cart()).cart_version,before.cart_version);
+});
+test('Release · expired participants and their dishes disappear before checkout',async()=>{
+  const g=await group();await g.edit(g.host,'D9104',1);await g.edit(g.guest,'D9102',1);
+  const before=await g.review();
+  await db.query('UPDATE eval_users SET expires_at=now() WHERE id=$1',[g.guest.actor.id]);
+  assert.equal((await g.host.api('groups')).groups[0].members,1);
+  const after=await g.view();assert.equal(after.count,1);assert.equal(after.total_paise,10000);
+  assert.equal((await g.confirm(before.preview_id)).status,'STALE_PREVIEW');
+  await db.query('UPDATE eval_users SET expires_at=now() WHERE id=$1',[g.host.actor.id]);
+  assert.equal((await (await client()).api('groups/join',{invite:g.invite})).error,'GROUP_UNAVAILABLE');
+});
+
 test('Demo session · origin, expiry and account isolation',async()=>{
   const root=await serve();
   const create=(body={},origin=root,cookie='')=>fetch(root+'/api/browser/demo',{
