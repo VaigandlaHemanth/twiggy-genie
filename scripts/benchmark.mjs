@@ -102,7 +102,7 @@ let report=await benchmark();
 print(report);
 if(process.argv.includes('--serve')){
   let host;
-  const html=await readFile(new URL('./interview.html',import.meta.url));
+  const html=await readFile(new URL('./benchmark.html',import.meta.url));
   let busy=false;
   const server=createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
@@ -120,7 +120,7 @@ if(process.argv.includes('--serve')){
     }else if(req.method!=='GET'||req.url!=='/report') return res.writeHead(404).end();
     res.end(JSON.stringify(report));
   });
-  server.listen(Number(process.env.INTERVIEW_PORT??3190),'127.0.0.1',()=>{
+  server.listen(Number(process.env.BENCHMARK_PORT??3190),'127.0.0.1',()=>{
     const {port}=server.address();
     host='127.0.0.1:'+port;
     if(process.send) process.send({port});
