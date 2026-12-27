@@ -2,11 +2,15 @@
 
 [Open the live demo](https://twiggy-genie-rvek.onrender.com/) · [Health check](https://twiggy-genie-rvek.onrender.com/healthz) · [MCP endpoint](https://twiggy-genie-rvek.onrender.com/mcp)
 
-Twiggy Genie is a simulated food-ordering assistant. Search by city and preferences, check the quoted price and delivery estimate, then approve a versioned cart. Browser chat and external MCP clients share the same order service. No restaurant or payment provider is contacted.
+Twiggy Genie lets people search menus, build a cart and review a simulated order through chat or an MCP client. The backend checks dietary preferences, listed allergens, budget and delivery estimates before checkout. No payment or delivery takes place.
+
+**Stack** · TypeScript, Express, PostgreSQL or PGlite, Zod, Gemini and the Model Context Protocol SDK
+
+[Setup](#windows-setup) · [MCP tools](#mcp) · [Tests](#chat-providers-and-evaluations) · [Results](#evaluation-and-verification)
 
 See [Architecture](ARCHITECTURE.md) for the approval protocol and [Deployment](DEPLOYMENT.md) for Render and Neon. The repository excludes the organizer archive, extracted catalogue, test inputs, raw evaluation reports, local databases and credentials.
 
-## Test logins
+## Try the demo
 
 - **One click** — On **Create account**, select **Try a demo account**. Each reviewer gets a separate Hyderabad cart, a vegetarian profile, a peanut exclusion and a ₹3,000 budget. No password is needed. Signing out or reaching eight hours ends access. Open a second browser profile for an independent guest.
 - **Returning user** — Create an account with a fresh email such as `judge-<unique-suffix>@example.test` (replace the placeholder), a new password of 12–128 characters and a fictional address. Sign out and use **Sign in** with the same pair. There is no verification email or password reset. Use this path on older deployments without the demo button.
@@ -15,7 +19,7 @@ For a quick test, send **Order a veg dum biryani**, close the receipt and expand
 
 ## Feature status
 
-This table covers the source in this checkout. Hosted features depend on the deployed revision and environment settings. After each manual deployment, follow the verification steps in DEPLOYMENT.md. Allow up to a minute for the first visit after idle time. One reported wake-up took about 14 seconds.
+This table covers the source in this checkout. Hosted features depend on the deployed revision and environment settings. After each manual deployment, follow the verification steps in DEPLOYMENT.md. Allow up to a minute for the first visit after idle time.
 
 | Feature | Local behavior | Hosted dependency |
 | --- | --- | --- |
@@ -26,13 +30,7 @@ This table covers the source in this checkout. Hosted features depend on the dep
 | Voice | English and Hindi controls in the demo. Browser tests use simulated speech. | `TWIGGY_VOICE=1`, compatible browser and microphone permission |
 | Picks for you | Local meal-time ranking works without weather. Weather is off in the local example. | `TWIGGY_WEATHER=1` adds city forecasts when available. |
 
-## Run the interview demo
-
-To start both the app and dashboard in a single terminal, run `npm.cmd run showcase` after installing the catalogue. The launcher chooses two free local ports and prints both URLs after verifying the app, database health and benchmark results. Use the printed URLs for this session. Press Ctrl+C when finished.
-
-After installing the catalogue, run `npm.cmd run interview` and open [the local dashboard](http://127.0.0.1:3190/). Press **Run again** to repeat 100 timed chat turns and send ten confirmations of one simulated receipt. The dashboard checks the database and counts planner calls. It uses a disposable account and PGlite on loopback. No model key, live database or external API is needed. See [the one-minute walkthrough](INTERVIEW.md) for the method, limits and code references.
-
-## Preview the new features locally
+## Local demo
 
 After the Windows setup below, run `npm.cmd run demo` and open [the local preview](http://127.0.0.1:3100). It uses the local parser and an empty in-memory database. On exit the preview discards accounts and orders. It enables group ordering and speech controls. Set `TWIGGY_WEATHER=1` to also request city-level weather. The hosted release may have different feature flags.
 
@@ -47,7 +45,7 @@ Use the heart on a restaurant card to save it under **Account → Favourites**. 
 
 **Ask Genie** opens first. The examples fill an editable prompt. Choose **Search** to browse by name. Select a variant to see its price, timing and listed allergens. **Undo** reverses the most recent personal cart edit while the prompt is visible. A later cart change invalidates it. **Order again** restores a previous order into an empty cart after checking current prices, availability and preferences. **Review your order** still requires explicit approval. Track the simulated stages under **Latest order**.
 
-## Search and checkout after the review
+## Search filters and checkout
 
 Try “Show veg biryani under ₹200” in Hyderabad with an empty cart and a higher saved budget. When one search limit blocks a match, Genie can show the smallest extra amount or time needed. Choosing a suggestion runs another search. It never adds food or relaxes a saved limit. Browsing leaves existing receipts intact. Explicit cart constraints after adding an item still invalidate an older approval.
 
@@ -67,13 +65,17 @@ Open http://127.0.0.1:3000 in Chrome. Use this same hostname for receipt links. 
 
 For optional configuration, copy [.env.example](.env.example) to a private `.env`. After installing the catalogue, run `npm.cmd run build` and then `node --env-file=.env dist/src/main.js`. Normal `npm.cmd start` reads the shell environment. Leave both Gemini fields empty to use local rules. The archive helper reads `TWIGGY_DATA_URL` from its own process environment.
 
-## Walkthrough
+## Checkout examples
 
 1. For a cart you can return to, use the returning-user login above and select Hyderabad, Vegetarian, Peanut and ₹3,000. Accounts created before email login can still use **Sign in → Access an older account**.
 2. Search for "Tiffin Express" to compare the two Hyderabad listings by cuisine, delivery time and rating. Try "biryani" and switch between Restaurants and Dishes. Select a card to browse its eligible menu. **Menu** jumps to a dish section. **Add** becomes a quantity control linked to the cart. Choose **Back to restaurants** to return. The food photos illustrate cuisines and may repeat. Catalogue numbers remain available to the agent.
 3. Ask Genie for "Show me the Masala Point menu" or "Menu for Tiffin Express". For duplicate names, select the restaurant by cuisine, rating or delivery time.
 4. Open a second tab and change the quantity. Confirming the old receipt must fail. Review the updated cart. In a fresh cart, try nine portions of the ₹228 Veg Dum Biryani (Large) at Masala Point. The ₹2,052 total requires two approvals. Track the simulated order or cancel before dispatch.
 5. Open **Account → Connect an MCP client** to issue a two-hour bearer token for the same cart. Reissuing or revoking invalidates the old token. Signing out ends the current browser session separately. Keep tokens private.
+
+## Local benchmark
+
+Run `npm.cmd run showcase` after installing the catalogue. The launcher prints the local app and dashboard URLs. The dashboard runs 100 chat turns and submits the same receipt ten times to check that only one simulated order is created. It uses an isolated PGlite database and makes no external model calls. Press Ctrl+C to stop both servers.
 
 ## Chat providers and evaluations
 
@@ -121,7 +123,7 @@ For grader checkout, show the preview, request user confirmation and call place_
 | Tool | Work it assisted with | How to check it |
 | --- | --- | --- |
 | ChatGPT and Codex | Architecture, TypeScript and SQL implementation, UI iterations, local test automation, deployment configuration and documentation | Inspect the Git changes, run the tests below and compare receipts with persisted orders. |
-| Gemini in Antigravity | A separate review supplied examples of search side effects, negation errors, voice language mismatch and gaps in the submission materials. | See the regression cases in `test/evening.test.ts`, `test/voice.test.mjs` and the Chrome checks. The review scores are unofficial. |
+| Gemini in Antigravity | A separate review supplied examples of search side effects, negation errors, voice language mismatch and gaps in the submission materials. | See the regression cases in `test/evening.test.ts`, `test/voice.test.mjs` and the Chrome checks. |
 | Gemini 3.1 Flash-Lite in the application | Converts unfamiliar prompts to a typed plan. The server checks the plan, assembles replies and enforces cart and approval rules. | The historical live run is recorded separately below. Offline tests and demo timings use the deterministic parser or injected provider responses. |
 
 ## Evaluation and verification
