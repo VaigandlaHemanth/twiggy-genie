@@ -15,7 +15,7 @@ for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>stop());
 
 async function launch(file,args=[]){
   const child=fork(new URL(file,import.meta.url),args,{
-    env:{...process.env,DEMO_PORT:'0',INTERVIEW_PORT:'0',TWIGGY_WEATHER:'0'},
+    env:{...process.env,DEMO_PORT:'0',BENCHMARK_PORT:'0',TWIGGY_WEATHER:'0'},
     windowsHide:true
   });
   children.add(child);
@@ -43,7 +43,7 @@ try{
   const health=await read(shop+'/healthz',true);
   assert.equal(health.status,'ok');
   assert.equal(health.mode,'fixture');
-  const dashboard=await launch('./interview.mjs',['--serve']);
+  const dashboard=await launch('./benchmark.mjs',['--serve']);
   assert.match(await read(dashboard+'/'),/Live benchmark/);
   const report=await read(dashboard+'/report',true);
   assert.equal(report.turns,100);
@@ -52,7 +52,7 @@ try{
   assert.equal(report.orders,1);
   assert.equal(report.staleRejected,true);
   console.log('\nVerified local app          '+shop+'/');
-  console.log('Verified interview demo    '+dashboard+'/');
+  console.log('Verified benchmark demo    '+dashboard+'/');
   console.log('Keep this terminal open. Ctrl+C stops both demos and discards the simulated orders.');
 }catch(error){
   if(!stopping) console.error('Could not verify the local demos.',error.message);
